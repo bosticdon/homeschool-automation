@@ -177,8 +177,8 @@ def classify_grade_rows(entries: list, today: date) -> list:
     for e in entries:
         if "/" not in (e.get("grade") or ""):      # extra-credit slots have no points possible
             continue
-        if re.search(r"participation", e.get("category") or "", re.I):
-            continue                                 # daily participation points aren't assignments
+        if re.match(r"^((non )?honors:\s*)?(class )?participation$", (e.get("category") or "").strip(), re.I):
+            continue                                 # participation-only categories aren't assignments
         due = due_to_date(e.get("due"), today)
         if not due:
             continue
