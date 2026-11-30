@@ -1,15 +1,10 @@
 name: ClassReach Agenda & Missing Work Sync
 
 on:
-  schedule:
-    # Monday-Friday at 10:30 UTC (5:30 AM EST / 6:30 AM EDT)
-    - cron: '30 10 * * 1-5'
+  # No daily schedule: this only runs when started by hand from the Actions tab
+  # (it needs the CLASSREACH_USER / CLASSREACH_PASS / GCP_SERVICE_ACCOUNT_KEY secrets).
+  # The daily update is done by a Claude scheduled task instead, so there are no failure emails.
   workflow_dispatch:
-    inputs:
-      force_email:
-        description: 'Email the agenda PDF even if today is not Monday'
-        type: boolean
-        default: false
 
 jobs:
   run-sync:
@@ -35,10 +30,7 @@ jobs:
         env:
           CLASSREACH_USER: ${{ secrets.CLASSREACH_USER }}
           CLASSREACH_PASS: ${{ secrets.CLASSREACH_PASS }}
-          YAHOO_EMAIL: ${{ secrets.YAHOO_EMAIL }}
-          YAHOO_APP_PASS: ${{ secrets.YAHOO_APP_PASS }}
           GCP_SERVICE_ACCOUNT_KEY: ${{ secrets.GCP_SERVICE_ACCOUNT_KEY }}
-          FORCE_EMAIL: ${{ inputs.force_email && '1' || '0' }}
         run: python auto_sync.py
 
       - name: Save weekly agenda PDF
