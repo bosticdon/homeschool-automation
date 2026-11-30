@@ -18,7 +18,7 @@ Credentials come ONLY from environment variables / GitHub secrets:
   GCP_SERVICE_ACCOUNT_KEY or GOOGLE_SHEETS_JSON (service-account JSON)
   YAHOO_EMAIL, YAHOO_APP_PASS                  (optional, emails the PDF)
   AGENDA_EMAIL_TO                              (optional, defaults to YAHOO_EMAIL)
-  SHEET_NAME                                   (optional, default "Homeschool Dashboard")
+  SHEET_ID                                     (optional, defaults to the dashboard sheet's ID)
 """
 
 import json
@@ -36,7 +36,7 @@ sys.stdout.reconfigure(line_buffering=True)
 
 BASE_URL = "https://carolinahybrid.classreach.com"
 TZ = ZoneInfo("America/New_York")
-SHEET_NAME = os.getenv("SHEET_NAME", "Homeschool Dashboard")
+SHEET_ID = os.getenv("SHEET_ID", "1joCg9NZiCzTPAhiIt-LXiT6UVVnTzL19788BVZ1JqA4")  # "classreach dasbhoard"
 MISSING_TAB = "Missing"
 UPCOMING_DAYS = 14
 SKIP_SECTIONS = re.compile(r"lunch|recess|chapel", re.I)
@@ -341,7 +341,7 @@ def open_spreadsheet():
         json.loads(creds_json),
         scopes=["https://www.googleapis.com/auth/spreadsheets", "https://www.googleapis.com/auth/drive"],
     )
-    return gspread.authorize(creds).open(SHEET_NAME)
+    return gspread.authorize(creds).open_by_key(SHEET_ID)
 
 
 def append_agenda(spreadsheet, rows: list):
