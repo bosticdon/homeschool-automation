@@ -23,19 +23,68 @@
     <div id="kid-view" class="hidden h-full overflow-y-auto">
         <div class="max-w-3xl mx-auto p-4 md:p-6 space-y-5 pb-16">
             <div class="flex items-center gap-4">
-                <button onclick="toggleKidCustomize()" id="kid-avatar" class="w-16 h-16 shrink-0 rounded-2xl text-4xl flex items-center justify-center shadow-lg" title="Change my color and picture"></button>
+                <button onclick="toggleKidCustomize()" id="kid-avatar" class="relative w-20 h-20 shrink-0 rounded-2xl text-5xl flex items-center justify-center shadow-lg overflow-hidden" title="Make it mine"></button>
                 <div class="flex-1 min-w-0">
                     <h1 class="text-2xl md:text-3xl font-extrabold text-white" id="kid-hello">Hi!</h1>
                     <p class="text-sm text-slate-400" id="kid-date"></p>
+                    <p class="text-sm font-semibold italic hidden" id="kid-motto"></p>
                 </div>
                 <div id="kid-streak" class="text-right"></div>
             </div>
 
-            <div id="kid-customize" class="hidden bg-slate-900/70 border border-slate-800 rounded-2xl p-4 space-y-3">
-                <p class="text-sm font-bold text-slate-200">Pick your color</p>
-                <div id="kid-colors" class="flex flex-wrap gap-2"></div>
-                <p class="text-sm font-bold text-slate-200 pt-1">Pick your picture</p>
-                <div id="kid-avatars" class="flex flex-wrap gap-2 text-2xl"></div>
+            <button onclick="toggleKidCustomize()" id="kid-customize-open" class="text-sm font-bold text-slate-300 bg-slate-900/70 border border-slate-800 rounded-xl px-3 py-2">&#127912; Make it mine</button>
+
+            <div id="kid-customize" class="hidden bg-slate-900/80 border border-slate-700 rounded-2xl p-4 space-y-5">
+                <div class="flex items-center justify-between">
+                    <p class="text-lg font-extrabold text-white">Make it mine</p>
+                    <button onclick="toggleKidCustomize()" class="text-sm font-bold px-3 py-1.5 rounded-lg bg-slate-800 text-white">Done</button>
+                </div>
+
+                <div class="space-y-2">
+                    <p class="text-sm font-bold text-slate-200">My photo</p>
+                    <div class="flex flex-wrap items-center gap-3">
+                        <label id="kid-photo-btn" class="cursor-pointer rounded-xl px-4 py-2 font-bold text-white">Upload a photo
+                            <input type="file" accept="image/*" class="hidden" onchange="kidPhotoChosen(this)">
+                        </label>
+                        <button id="kid-photo-remove" onclick="saveKidPrefs(Object.assign(kidPrefs(), {photo: ''}))" class="hidden text-sm text-slate-400 underline">Remove photo</button>
+                    </div>
+                    <p class="text-[11px] text-slate-500">Your photo stays on this device. It isn't uploaded anywhere.</p>
+                    <p id="kid-photo-msg" class="text-xs text-rose-300 hidden"></p>
+                </div>
+
+                <div class="space-y-2">
+                    <p class="text-sm font-bold text-slate-200">Or pick a picture</p>
+                    <div id="kid-avatars" class="flex flex-wrap gap-2 text-2xl"></div>
+                </div>
+
+                <div class="grid sm:grid-cols-2 gap-4">
+                    <label class="space-y-1 block"><span class="text-sm font-bold text-slate-200">Name on my page</span>
+                        <input id="kid-nick" maxlength="20" oninput="kidSetText('nickname', this.value)" class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-white" placeholder="Your name">
+                    </label>
+                    <label class="space-y-1 block"><span class="text-sm font-bold text-slate-200">My motto</span>
+                        <input id="kid-motto-input" maxlength="60" oninput="kidSetText('motto', this.value)" class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-white" placeholder="e.g. Work hard, play hard!">
+                    </label>
+                </div>
+
+                <div class="space-y-2">
+                    <p class="text-sm font-bold text-slate-200">My color</p>
+                    <div id="kid-colors" class="flex flex-wrap gap-2"></div>
+                </div>
+
+                <div class="space-y-2">
+                    <p class="text-sm font-bold text-slate-200">Background</p>
+                    <div id="kid-themes" class="grid grid-cols-4 sm:grid-cols-7 gap-2"></div>
+                </div>
+
+                <div class="space-y-2">
+                    <p class="text-sm font-bold text-slate-200">Text size</p>
+                    <div id="kid-sizes" class="flex gap-2"></div>
+                </div>
+
+                <div class="space-y-2">
+                    <p class="text-sm font-bold text-slate-200">Show on my page</p>
+                    <div id="kid-toggles" class="grid sm:grid-cols-2 gap-2 text-sm text-slate-200"></div>
+                </div>
             </div>
 
             <div class="grid grid-cols-3 gap-3" id="kid-stats"></div>
@@ -943,15 +992,76 @@
         const KID_AVATARS = ['🦄', '🚀', '🦊', '🐯', '🐼', '🐸', '🐙', '🦖', '🐬', '🦁', '⚽', '🏀', '🎸', '🎨', '📚', '⭐'];
         const KID_DEFAULTS = { mary: { color: 'violet', avatar: '🦄' }, john: { color: 'teal', avatar: '🚀' } };
         let kidShowWeek = false;
+        let kidWasAllDone;   // for the celebration when the last item is checked
+        const KID_THEMES = {
+            midnight: { label: 'Night', bg: () => 'transparent' },
+            mycolor:  { label: 'My color', bg: a => `linear-gradient(165deg, ${a}66 0%, #020617 55%)` },
+            ocean:    { label: 'Ocean', bg: () => 'linear-gradient(165deg, #0369a1 0%, #0c4a6e 30%, #020617 70%)' },
+            forest:   { label: 'Forest', bg: () => 'linear-gradient(165deg, #047857 0%, #064e3b 30%, #020617 70%)' },
+            sunset:   { label: 'Sunset', bg: () => 'linear-gradient(165deg, #c2410c 0%, #9d174d 35%, #1e1b4b 75%)' },
+            galaxy:   { label: 'Galaxy', bg: () => 'radial-gradient(circle at 15% 10%, #6d28d9aa, transparent 35%), radial-gradient(circle at 85% 25%, #1d4ed8aa, transparent 35%), radial-gradient(circle at 50% 90%, #be185d88, transparent 40%), #020617' },
+            candy:    { label: 'Candy', bg: () => 'linear-gradient(165deg, #db2777 0%, #7c3aed 45%, #1e1b4b 85%)' },
+        };
+        const KID_SIZES = { normal: ['Normal', '16px'], big: ['Big', '18px'], huge: ['Huge', '20px'] };
+        const KID_TOGGLES = { streak: 'My streak', week: 'Week-ahead button', school: '"At school today" list', tomorrow: 'What\'s coming up next', confetti: 'Confetti when I finish' };
 
         function kidKey() { return 'hs-kid-' + KID.toLowerCase(); }
         function kidPrefs() {
             const d = KID_DEFAULTS[KID.toLowerCase().includes('mary') ? 'mary' : 'john'];
             try { return Object.assign({}, d, JSON.parse(localStorage.getItem(kidKey()) || '{}')); } catch (e) { return d; }
         }
-        function saveKidPrefs(p) { try { localStorage.setItem(kidKey(), JSON.stringify(p)); } catch (e) {} renderKidView(); installKidHomeScreen(); }
+        function saveKidPrefs(p) {
+            try { localStorage.setItem(kidKey(), JSON.stringify(p)); }
+            catch (e) { kidPhotoMsg('That one was too big to save on this device. Try a different photo.'); return; }
+            renderKidView(); installKidHomeScreen();
+        }
+        function kidSetText(field, value) { const p = kidPrefs(); p[field] = String(value).slice(0, 60); saveKidPrefs(p); }
+        function kidToggleSection(key, on) { const p = kidPrefs(); p.hide = Object.assign({}, p.hide, { [key]: !on }); saveKidPrefs(p); }
+        function kidShows(key) { return !(kidPrefs().hide || {})[key]; }
+        function kidPhotoMsg(text) { const el = document.getElementById('kid-photo-msg'); el.textContent = text; el.classList.toggle('hidden', !text); }
+        function kidPhotoChosen(input) {
+            const file = input.files && input.files[0];
+            input.value = '';
+            if (!file) return;
+            kidPhotoMsg('');
+            const url = URL.createObjectURL(file);
+            const img = new Image();
+            img.onload = () => {
+                // Center-crop to a square and shrink so it fits in this device's storage
+                const side = Math.min(img.naturalWidth, img.naturalHeight);
+                const c = document.createElement('canvas'); c.width = c.height = 256;
+                c.getContext('2d').drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, 256, 256);
+                URL.revokeObjectURL(url);
+                saveKidPrefs(Object.assign(kidPrefs(), { photo: c.toDataURL('image/jpeg', 0.85) }));
+            };
+            img.onerror = () => { URL.revokeObjectURL(url); kidPhotoMsg("That file couldn't be opened as a picture. Try a JPG or PNG."); };
+            img.src = url;
+        }
+        function launchConfetti(accent) {
+            const c = document.createElement('canvas');
+            c.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:60';
+            c.width = innerWidth; c.height = innerHeight; document.body.appendChild(c);
+            const g = c.getContext('2d'), colors = [accent, '#fbbf24', '#f472b6', '#34d399', '#60a5fa', '#ffffff'];
+            const bits = Array.from({ length: 160 }, () => ({ x: Math.random() * c.width, y: -20 - Math.random() * c.height * 0.5,
+                vx: (Math.random() - 0.5) * 3, vy: 2 + Math.random() * 4, r: 4 + Math.random() * 5, a: Math.random() * 6, color: colors[Math.floor(Math.random() * colors.length)] }));
+            const start = performance.now();
+            (function frame(t) {
+                g.clearRect(0, 0, c.width, c.height);
+                bits.forEach(b => { b.x += b.vx; b.y += b.vy; b.vy += 0.04; b.a += 0.1;
+                    g.save(); g.translate(b.x, b.y); g.rotate(b.a); g.fillStyle = b.color; g.fillRect(-b.r / 2, -b.r / 4, b.r, b.r / 2); g.restore(); });
+                if (t - start < 3000) requestAnimationFrame(frame); else c.remove();
+            })(start);
+        }
+        function initKidCustomize() {
+            const p = kidPrefs();
+            document.getElementById('kid-nick').value = p.nickname || '';
+            document.getElementById('kid-motto-input').value = p.motto || '';
+        }
         function kidAccent() { return KID_COLORS[kidPrefs().color] || KID_COLORS.violet; }
-        function toggleKidCustomize() { document.getElementById('kid-customize').classList.toggle('hidden'); }
+        function toggleKidCustomize() {
+            const open = document.getElementById('kid-customize').classList.toggle('hidden') === false;
+            document.getElementById('kid-customize-open').classList.toggle('hidden', open);
+        }
         function sameDay(a, b) { return a && b && a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate(); }
         function addDays(d, n) { return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n); }
         function longDate(d) { return d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }); }
@@ -1038,13 +1148,29 @@
         function renderKidView() {
             if (!KID) return;
             const accent = kidAccent(), prefs = kidPrefs(), today = todayDate();
-            const name = KID.toLowerCase().includes('mary') ? 'MaryKathryn' : KID;
+            const name = (prefs.nickname || '').trim() || (KID.toLowerCase().includes('mary') ? 'MaryKathryn' : KID);
             const tasks = kidTasks();
 
-            document.getElementById('kid-avatar').textContent = prefs.avatar;
-            document.getElementById('kid-avatar').style.background = accent + '33';
-            document.getElementById('kid-avatar').style.border = `2px solid ${accent}`;
+            // Look and feel
+            const avatarEl = document.getElementById('kid-avatar');
+            avatarEl.innerHTML = prefs.photo ? `<img src="${prefs.photo}" alt="" class="absolute inset-0 w-full h-full object-cover">` : esc(prefs.avatar);
+            avatarEl.style.background = accent + '33';
+            avatarEl.style.border = `3px solid ${accent}`;
             document.getElementById('kid-hello').textContent = `Hi ${name}!`;
+            const mottoEl = document.getElementById('kid-motto');
+            mottoEl.textContent = prefs.motto ? `“${prefs.motto}”` : '';
+            mottoEl.style.color = accent;
+            mottoEl.classList.toggle('hidden', !prefs.motto);
+            document.getElementById('kid-view').style.background = (KID_THEMES[prefs.theme] || KID_THEMES.midnight).bg(accent);
+            document.documentElement.style.fontSize = (KID_SIZES[prefs.size] || KID_SIZES.normal)[1];
+            document.getElementById('kid-photo-btn').style.background = accent;
+            document.getElementById('kid-photo-remove').classList.toggle('hidden', !prefs.photo);
+            document.getElementById('kid-themes').innerHTML = Object.entries(KID_THEMES).map(([k, t]) =>
+                `<button onclick="saveKidPrefs(Object.assign(kidPrefs(), {theme:'${k}'}))" class="h-14 rounded-xl border border-slate-700 text-[11px] font-bold text-white flex items-end justify-center pb-1 ${ (prefs.theme || 'midnight') === k ? 'ring-4 ring-white' : ''}" style="background:${t.bg(accent) === 'transparent' ? '#0f172a' : t.bg(accent)}">${t.label}</button>`).join('');
+            document.getElementById('kid-sizes').innerHTML = Object.entries(KID_SIZES).map(([k, [label, px]]) =>
+                `<button onclick="saveKidPrefs(Object.assign(kidPrefs(), {size:'${k}'}))" class="px-4 py-2 rounded-xl font-bold ${ (prefs.size || 'normal') === k ? 'text-white' : 'bg-slate-800 text-slate-300'}" style="font-size:${px};${(prefs.size || 'normal') === k ? 'background:' + accent : ''}">${label}</button>`).join('');
+            document.getElementById('kid-toggles').innerHTML = Object.entries(KID_TOGGLES).map(([k, label]) =>
+                `<label class="flex items-center gap-2 bg-slate-950/60 rounded-xl px-3 py-2 cursor-pointer"><input type="checkbox" ${kidShows(k) ? 'checked' : ''} onchange="kidToggleSection('${k}', this.checked)" class="w-5 h-5" style="accent-color:${accent}">${label}</label>`).join('');
             document.getElementById('kid-date').textContent = longDate(today);
             document.getElementById('kid-colors').innerHTML = Object.entries(KID_COLORS).map(([k, c]) =>
                 `<button onclick="saveKidPrefs(Object.assign(kidPrefs(), {color:'${k}'}))" class="w-9 h-9 rounded-full ${prefs.color === k ? 'ring-4 ring-white' : ''}" style="background:${c}" aria-label="${k}"></button>`).join('');
@@ -1065,7 +1191,7 @@
 
             // Streak
             const streak = kidStreak(tasks, today);
-            document.getElementById('kid-streak').innerHTML = streak > 0
+            document.getElementById('kid-streak').innerHTML = !kidShows('streak') ? '' : streak > 0
                 ? `<div class="text-2xl font-extrabold text-amber-300">&#128293; ${streak}</div><div class="text-[11px] text-slate-400">day streak</div>`
                 : `<div class="text-[11px] text-slate-400 max-w-[7rem]">Finish today's list to start a streak!</div>`;
 
@@ -1099,8 +1225,13 @@
             todayHtml += homework.length ? kidGrouped(homework) : `<p class="text-slate-400">No homework posted for ${sameDay(showDay, today) ? 'today' : 'that day'}.</p>`;
             document.getElementById('kid-today').innerHTML = todayHtml;
 
+            // Celebrate the moment the last item for today gets checked
+            const allDoneNow = sameDay(showDay, today) && homework.length > 0 && doneCount === homework.length;
+            if (allDoneNow && kidWasAllDone === false && kidShows('confetti')) launchConfetti(accent);
+            kidWasAllDone = allDoneNow;
+
             // At school (collapsed)
-            document.getElementById('kid-school').innerHTML = atSchool.length ? `
+            document.getElementById('kid-school').innerHTML = atSchool.length && kidShows('school') ? `
                 <details class="bg-slate-950/40 border border-slate-800 rounded-2xl p-4">
                     <summary class="cursor-pointer text-base font-bold text-slate-200">At school today (${atSchool.length})</summary>
                     <div class="mt-3 space-y-4">${kidGrouped(atSchool)}</div>
@@ -1109,7 +1240,7 @@
             // Tomorrow preview
             const tomorrowDay = tasks.map(t => t.date).filter(d => d > showDay).sort((a, b) => a - b)[0];
             const tomorrowItems = tomorrowDay ? tasks.filter(t => sameDay(t.date, tomorrowDay) && !t.isSchool) : [];
-            document.getElementById('kid-tomorrow').innerHTML = tomorrowItems.length ? `
+            document.getElementById('kid-tomorrow').innerHTML = tomorrowItems.length && kidShows('tomorrow') ? `
                 <details class="bg-slate-950/40 border border-slate-800 rounded-2xl p-4">
                     <summary class="cursor-pointer text-base font-bold text-slate-200">Coming up ${tomorrowDay.toLocaleDateString('en-US', { weekday: 'long' })} (${tomorrowItems.length})</summary>
                     <ul class="mt-3 space-y-1 text-sm text-slate-300">${tomorrowItems.map(t => `<li>&bull; ${esc(t.assignment)} <span class="text-slate-500">(${esc(classOf(t))})</span></li>`).join('')}</ul>
@@ -1129,7 +1260,7 @@
             // Week ahead: open on weekends (Sunday preview), button otherwise
             const weekend = today.getDay() === 0 || today.getDay() === 6;
             document.getElementById('kid-week-top').innerHTML = (weekend || kidShowWeek) ? kidWeekAhead(tasks, today) : '';
-            document.getElementById('kid-week-bottom').innerHTML = (weekend || kidShowWeek) ? '' :
+            document.getElementById('kid-week-bottom').innerHTML = (weekend || kidShowWeek || !kidShows('week')) ? '' :
                 `<button onclick="kidShowWeek=true; renderKidView(); window.scrollTo(0,0); document.getElementById('kid-view').scrollTo(0,0)" class="w-full rounded-2xl p-3 font-bold text-white" style="background:${accent}">See my week ahead</button>`;
         }
 
@@ -1141,7 +1272,11 @@
             // Icon: their picture on their color, drawn at runtime
             const c = document.createElement('canvas'); c.width = c.height = 192;
             const g = c.getContext('2d'); g.fillStyle = accent; g.fillRect(0, 0, 192, 192);
-            g.font = '120px serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(prefs.avatar, 96, 104);
+            if (prefs.photo && !installKidHomeScreen.photoImg) {
+                const im = new Image(); im.onload = () => { installKidHomeScreen.photoImg = im; installKidHomeScreen(); }; im.src = prefs.photo; return;
+            }
+            if (prefs.photo) { g.drawImage(installKidHomeScreen.photoImg, 0, 0, 192, 192); installKidHomeScreen.photoImg = null; }
+            else { g.font = '120px serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(prefs.avatar, 96, 104); }
             const icon = c.toDataURL('image/png');
             const setLink = (rel, href) => { let l = document.querySelector(`link[rel="${rel}"]`); if (!l) { l = document.createElement('link'); l.rel = rel; document.head.appendChild(l); } l.href = href; };
             setLink('apple-touch-icon', icon);
@@ -1157,6 +1292,7 @@
             document.getElementById('kid-view').classList.remove('hidden');
             currentRole = 'student';
             const meta = document.createElement('meta'); meta.name = 'apple-mobile-web-app-capable'; meta.content = 'yes'; document.head.appendChild(meta);
+            initKidCustomize();
             installKidHomeScreen();
             renderKidView();
         }
