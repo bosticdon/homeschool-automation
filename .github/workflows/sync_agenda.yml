@@ -1,35 +1,60 @@
-name: Daily ClassReach & Yahoo Agenda Sync
+name: ClassReach Agenda & Missing Work Sync
 
 on:
   schedule:
-    # Triggers Monday through Friday at 10:00 UTC (6:00 AM EST)
-    - cron: '0 10 * * 1-5'
-  workflow_dispatch: # Enables manual trigger button on GitHub UI
+    # Monday-Friday at 10:30 UTC (5:30 AM EST / 6:30 AM EDT)
+    - cron: '30 10 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      force_email:
+        description: 'Email the agenda PDF even if today is not Monday'
+        type: boolean
+        default: false
 
 jobs:
   run-sync:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v3
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - name: Set up Python Environment
-        uses: actions/setup-python@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.11'
 
-      - - name: Install dependencies
+      - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          playwright install --with-deps
+          python -m playwright install --with-deps firefox
 
-      - name: Execute Daily Scrape & Sync
+      - name: Run ClassReach sync
         env:
           CLASSREACH_USER: ${{ secrets.CLASSREACH_USER }}
           CLASSREACH_PASS: ${{ secrets.CLASSREACH_PASS }}
           YAHOO_EMAIL: ${{ secrets.YAHOO_EMAIL }}
           YAHOO_APP_PASS: ${{ secrets.YAHOO_APP_PASS }}
           GCP_SERVICE_ACCOUNT_KEY: ${{ secrets.GCP_SERVICE_ACCOUNT_KEY }}
+          FORCE_EMAIL: ${{ inputs.force_email && '1' || '0' }}
         run: python auto_sync.py
+
+      - name: Save weekly agenda PDF
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: weekly-agenda
+          path: agendas/*.pdf
+          if-no-files-found: ignore
+          retention-days: 90
+
+      - name: Save debug screenshots (only when something failed)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug
+          path: debug/
+          if-no-files-found: ignore
+          retention-days: 7

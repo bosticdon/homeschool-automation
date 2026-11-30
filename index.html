@@ -187,6 +187,43 @@
                 </div>
             </div>
 
+            <!-- IMPORTANT DATES + MISSING WORK -->
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <!-- IMPORTANT DATES: tests & projects -->
+                <div class="bg-slate-900/30 border border-slate-800/80 p-5 rounded-2xl space-y-4">
+                    <div class="flex items-center justify-between gap-3 border-b border-slate-800 pb-3">
+                        <div>
+                            <h3 class="font-bold text-slate-200 text-lg flex items-center gap-2">
+                                <i data-lucide="calendar-clock" class="w-5 h-5 text-amber-400"></i>
+                                <span>Important Dates: Tests &amp; Projects</span>
+                            </h3>
+                            <p class="text-xs text-slate-400 mt-1">Next 30 days, from the agenda and ClassReach gradebooks.</p>
+                        </div>
+                        <span id="dates-count" class="text-xs font-mono bg-amber-500/10 text-amber-300 border border-amber-500/20 font-bold px-3 py-1 rounded-lg">0</span>
+                    </div>
+                    <div id="dates-list" class="space-y-2 max-h-[28rem] overflow-y-auto pr-1">
+                        <div class="text-center py-6 text-slate-500 font-mono text-sm">Loading...</div>
+                    </div>
+                </div>
+
+                <!-- MISSING WORK (from the "Missing" sheet tab) -->
+                <div class="bg-slate-900/30 border border-slate-800/80 p-5 rounded-2xl space-y-4">
+                    <div class="flex items-center justify-between gap-3 border-b border-slate-800 pb-3">
+                        <div>
+                            <h3 class="font-bold text-slate-200 text-lg flex items-center gap-2">
+                                <i data-lucide="alert-triangle" class="w-5 h-5 text-rose-400"></i>
+                                <span>Missing Work</span>
+                            </h3>
+                            <p class="text-xs text-slate-400 mt-1" id="missing-subtitle">Past due with no grade, or graded 0, in ClassReach.</p>
+                        </div>
+                        <span id="missing-count" class="text-xs font-mono bg-rose-500/10 text-rose-300 border border-rose-500/20 font-bold px-3 py-1 rounded-lg">0</span>
+                    </div>
+                    <div id="missing-list" class="space-y-2 max-h-[28rem] overflow-y-auto pr-1">
+                        <div class="text-center py-6 text-slate-500 font-mono text-sm">Loading...</div>
+                    </div>
+                </div>
+            </div>
+
             <!-- CALENDAR GRID DASHBOARD VIEW -->
             <div class="bg-slate-900/30 border border-slate-800/80 p-5 rounded-2xl space-y-5">
                 <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800 pb-4">
@@ -351,7 +388,8 @@
                     subject: subject || "General",
                     assignment: assignment,
                     details: details,
-                    status: status
+                    status: status,
+                    date: (dateInfo && dateInfo.dateObj) ? new Date(dateInfo.dateObj.getUTCFullYear(), dateInfo.dateObj.getUTCMonth(), dateInfo.dateObj.getUTCDate()) : null
                 });
             }
             return tasks;
@@ -614,6 +652,7 @@
             }
 
             renderMetrics(activeWeekTasks);
+            renderMissing();
             lucide.createIcons();
         }
 
@@ -669,9 +708,155 @@
             }
         }
 
+        // ---------- Important Dates + Missing Work ----------
+        // The "Missing" tab is read straight from the Google Sheet (link-viewable), so no Apps Script change is needed.
+        const SHEET_ID = "1joCg9NZiCzTPAhiIt-LXiT6UVVnTzL19788BVZ1JqA4";
+        const MISSING_CSV_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=Missing`;
+        const DATES_WINDOW_DAYS = 30;
+        const TEST_WORDS = /\b(test|quiz|exam|midterm|final|project|presentation|essay|portfolio|showcase)\b/i;
+        const NOT_THE_EVENT = /\b(study|prep|review|practice|check|turn[- ]?in|looking ahead|reminder|pack|plan)\b/i;
+        let missingItems = [];
+        let missingStatus = 'loading';
+
+        function esc(s) {
+            return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+        }
+
+        function parseCsv(text) {
+            const rows = []; let row = [], cell = '', q = false;
+            for (let i = 0; i < text.length; i++) {
+                const c = text[i];
+                if (q) { if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c; }
+                else if (c === '"') q = true;
+                else if (c === ',') { row.push(cell); cell = ''; }
+                else if (c === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+                else if (c !== '\r') cell += c;
+            }
+            if (cell || row.length) { row.push(cell); rows.push(row); }
+            return rows;
+        }
+
+        function localMidnight(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
+        function isoToLocal(iso) { const m = String(iso).match(/(\d{4})-(\d{2})-(\d{2})/); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; }
+        function daysFromToday(d) { return Math.round((localMidnight(d) - localMidnight(new Date())) / 864e5); }
+        function shortDate(d) { return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }); }
+        function studentPill(name) {
+            const isMary = String(name).toLowerCase().includes('mary');
+            return `<span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded ${isMary ? 'bg-violet-500/10 text-violet-300 border border-violet-500/20' : 'bg-teal-500/10 text-teal-300 border border-teal-500/20'}">${esc(name)}</span>`;
+        }
+        function matchesStudentFilter(name) {
+            return currentStudentFilter === 'ALL' || String(name).toLowerCase().includes(currentStudentFilter.toLowerCase());
+        }
+
+        function fetchMissingWork() {
+            fetch(MISSING_CSV_URL)
+                .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
+                .then(text => {
+                    const rows = parseCsv(text);
+                    const header = rows[0] || [];
+                    if (header[0] !== 'Type') throw new Error('Missing tab not found');
+                    const idx = n => header.indexOf(n);
+                    missingItems = rows.slice(1).filter(r => r[0]).map(r => ({
+                        type: r[idx('Type')], kind: r[idx('Kind')], student: r[idx('Student')] || '',
+                        cls: r[idx('Class')], category: r[idx('Category')], name: r[idx('Assignment')],
+                        due: isoToLocal(r[idx('Due Date')]), grade: r[idx('Grade')],
+                        comment: r[idx('Teacher Comment')], checked: r[idx('Last Checked')]
+                    })).filter(m => m.due);
+                    missingStatus = 'ok';
+                    renderMissing();
+                })
+                .catch(err => { console.error('Missing work load failed:', err); missingStatus = 'error'; renderMissing(); });
+        }
+
+        function renderMissing() {
+            renderImportantDates();
+            const list = document.getElementById('missing-list');
+            if (!list || missingStatus === 'loading') return;
+            if (missingStatus !== 'ok') {
+                list.innerHTML = `<div class="p-6 text-center text-xs text-rose-400">Could not load the "Missing" tab from the Google Sheet.</div>`;
+                return;
+            }
+            const items = missingItems
+                .filter(m => (m.type === 'Missing' || m.type === 'Zero') && matchesStudentFilter(m.student))
+                .sort((a, b) => b.due - a.due);
+            document.getElementById('missing-count').innerText = `${items.length} item${items.length === 1 ? '' : 's'}`;
+
+            ['mary', 'john'].forEach(s => {
+                const n = missingItems.filter(m => (m.type === 'Missing' || m.type === 'Zero') && m.student.toLowerCase().includes(s)).length;
+                const el = document.getElementById(s === 'mary' ? 'kpi-mk-sub' : 'kpi-john-sub');
+                if (el && !el.innerText.includes('Missing')) el.innerText += ` · ${n} Missing`;
+            });
+            const checked = missingItems[0] && missingItems[0].checked;
+            document.getElementById('missing-subtitle').innerText = 'Past due with no grade, or graded 0, in ClassReach' + (checked ? ` · checked ${checked}` : '') + '.';
+
+            if (!items.length) { list.innerHTML = `<div class="p-6 text-center text-xs text-emerald-400">Nothing missing — all caught up!</div>`; return; }
+            list.innerHTML = items.map(m => {
+                const overdue = -daysFromToday(m.due);
+                const badge = m.type === 'Zero'
+                    ? `<span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30">Graded ${esc(m.grade)}</span>`
+                    : `<span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/20">No grade posted</span>`;
+                return `
+                    <div class="bg-slate-950/60 border border-rose-500/25 p-3 rounded-xl space-y-1">
+                        <div class="flex items-center justify-between gap-2">${studentPill(m.student)}${badge}</div>
+                        <h4 class="text-sm font-bold text-white">${esc(m.name)}</h4>
+                        <div class="flex justify-between text-[11px] font-mono text-slate-400">
+                            <span>${esc(m.cls)}</span>
+                            <span class="text-rose-300">Due ${shortDate(m.due)} · ${overdue} day${overdue === 1 ? '' : 's'} ago</span>
+                        </div>
+                        ${m.comment ? `<p class="text-[11px] text-slate-500 italic">Teacher: ${esc(m.comment)}</p>` : ''}
+                    </div>`;
+            }).join('');
+        }
+
+        function renderImportantDates() {
+            const list = document.getElementById('dates-list');
+            if (!list) return;
+            const items = [];
+            const seen = new Set();
+            const key = (student, name) => String(student).toLowerCase() + '|' + String(name).toLowerCase().replace(/[^a-z0-9]/g, '');
+            // From the weekly agenda rows
+            allSheetTasks.forEach(t => {
+                if (!t.date) return;
+                const days = daysFromToday(t.date);
+                if (days < 0 || days > DATES_WINDOW_DAYS) return;
+                if (!TEST_WORDS.test(t.assignment) || NOT_THE_EVENT.test(t.assignment)) return;
+                const k = key(t.student, t.assignment); if (seen.has(k)) return; seen.add(k);
+                items.push({ date: t.date, student: t.student, name: t.assignment, cls: t.subject.split(':')[0], days });
+            });
+            // From ClassReach gradebooks (upcoming tests/projects)
+            missingItems.forEach(m => {
+                if (m.type !== 'Upcoming' || m.kind !== 'Project/Test') return;
+                const days = daysFromToday(m.due);
+                if (days < 0 || days > DATES_WINDOW_DAYS) return;
+                const k = key(m.student, m.name); if (seen.has(k)) return; seen.add(k);
+                items.push({ date: m.due, student: m.student, name: m.name, cls: m.cls, days });
+            });
+            const shown = items.filter(i => matchesStudentFilter(i.student)).sort((a, b) => a.date - b.date || a.student.localeCompare(b.student));
+            document.getElementById('dates-count').innerText = `${shown.length} coming up`;
+            if (!allSheetTasks.length && missingStatus === 'loading') return;
+            if (!shown.length) { list.innerHTML = `<div class="p-6 text-center text-xs text-slate-400">No tests or projects in the next ${DATES_WINDOW_DAYS} days.</div>`; return; }
+            list.innerHTML = shown.map(i => {
+                const when = i.days === 0 ? 'Today' : i.days === 1 ? 'Tomorrow' : `In ${i.days} days`;
+                const urgent = i.days <= 2;
+                return `
+                    <div class="flex items-center gap-3 bg-slate-950/60 border ${urgent ? 'border-amber-500/40' : 'border-slate-800'} p-3 rounded-xl">
+                        <div class="w-14 shrink-0 text-center rounded-lg ${urgent ? 'bg-amber-500/15 text-amber-300' : 'bg-slate-900 text-slate-300'} py-1.5">
+                            <div class="text-[10px] font-mono uppercase">${i.date.toLocaleDateString('en-US', { month: 'short' })}</div>
+                            <div class="text-lg font-extrabold leading-none">${i.date.getDate()}</div>
+                        </div>
+                        <div class="min-w-0 flex-1 space-y-0.5">
+                            <div class="flex items-center gap-2">${studentPill(i.student)}<span class="text-[11px] text-slate-400 truncate">${esc(i.cls)}</span></div>
+                            <h4 class="text-sm font-bold text-white truncate">${esc(i.name)}</h4>
+                        </div>
+                        <span class="text-[11px] font-mono font-bold ${urgent ? 'text-amber-300' : 'text-slate-400'} shrink-0">${when}</span>
+                    </div>`;
+            }).join('');
+        }
+
         window.onload = function() {
             lucide.createIcons();
             fetchLiveSheetData();
+            fetchMissingWork();
         };
     </script>
 </body>
