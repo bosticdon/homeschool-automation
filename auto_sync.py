@@ -168,12 +168,23 @@ def classify_grade_rows(entries: list, today: date) -> list:
     Returns rows for the Missing tab: Missing (past due, no grade),
     Zero (graded 0 or marked M), Upcoming (due in the next UPCOMING_DAYS days, no grade).
     """
-    out = []
+    norm = lambda s: re.sub(r"[^a-z0-9]", "", str(s or "").lower())
+    key = lambda e: (e.get("student"), e.get("section"), norm(e.get("name")))
+    # Classes like Honors/Non-Honors Physical Science list every item twice; only one copy is
+    # ever graded. If any copy has a grade, the item is not missing.
+    graded = {key(e) for e in entries if re.match(r"\s*\d", e.get("grade") or "")}
+    out, seen = [], set()
     for e in entries:
+        if "/" not in (e.get("grade") or ""):      # extra-credit slots have no points possible
+            continue
+        if re.search(r"participation", e.get("category") or "", re.I):
+            continue                                 # daily participation points aren't assignments
         due = due_to_date(e.get("due"), today)
         if not due:
             continue
         earned = parse_earned(e.get("grade"))
+        if earned is None and key(e) in graded:
+            continue
         kind = "Project/Test" if PROJECT_WORDS.search(f"{e.get('category','')} {e.get('name','')}") else "Assignment"
         days = (due - today).days
         if earned is None and days < 0:
@@ -184,8 +195,12 @@ def classify_grade_rows(entries: list, today: date) -> list:
             typ = "Upcoming"
         else:
             continue
+        if (typ,) + key(e) in seen:
+            continue
+        seen.add((typ,) + key(e))
         comment = (e.get("comment") or "").strip()
-        out.append([typ, kind, e.get("student", ""), e.get("section", ""), e.get("category", ""),
+        category = re.sub(r"^(NON )?HONORS:\s*", "", e.get("category", ""), flags=re.I)
+        out.append([typ, kind, e.get("student", ""), e.get("section", ""), category,
                     e.get("name", ""), due.isoformat(), (e.get("grade") or "").strip(),
                     days, "" if comment.lower() == "none" else comment,
                     datetime.now(TZ).strftime("%Y-%m-%d %H:%M")])

@@ -91,5 +91,19 @@ class GradebookExtraction(unittest.TestCase):
         self.assertEqual(rows[0][9], "Please number each problem.")
 
 
+class MissingRules(unittest.TestCase):
+    def test_honors_duplicates_participation_and_extra_credit(self):
+        E = lambda **k: dict(student="MaryKathryn", section="Physical Science", comment="None", **k)
+        entries = [
+            E(category="HONORS: Major Grades", name="13.5 Lab Write Up", grade="82 / 100", due="Oct 26"),
+            E(category="NON HONORS: Major Grades", name="13.5 Lab Write-Up", grade="/ 100", due="Oct 26"),
+            E(category="HONORS: Projects", name="Honors Project", grade="/ 100", due="Nov 9"),
+            E(category="Participation", name="Week 14 | Tuesday", grade="/ 5", due="Nov 10"),
+            E(category="HONORS: Minor Grades", name="Quiz Recovery Extra Credit", grade="", due="Nov 16"),
+        ]
+        rows = s.classify_grade_rows(entries, TODAY)
+        self.assertEqual([(r[0], r[4], r[5]) for r in rows], [("Missing", "Projects", "Honors Project")])
+
+
 if __name__ == "__main__":
     unittest.main()
