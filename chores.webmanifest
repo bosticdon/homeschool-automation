@@ -8,7 +8,22 @@
   "background_color": "#070a14",
   "theme_color": "#070a14",
   "icons": [
-    { "src": "icons/chores-180.png", "sizes": "180x180", "type": "image/png" },
-    { "src": "icons/chores-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
-  ]
+    {
+      "src": "icons/chores-180.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/chores-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "display_override": [
+    "fullscreen",
+    "standalone"
+  ],
+  "id": "chores.html",
+  "description": "Bostic family chores, sign-offs, extra jobs and TV time"
 }

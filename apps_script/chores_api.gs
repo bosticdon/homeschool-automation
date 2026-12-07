@@ -21,8 +21,9 @@
  *        Who has access: Anyone
  *      Click Deploy, allow access when Google asks, and copy the Web app URL (ends in /exec).
  *   5. Put that URL in chores.html (CHORES_API_URL), or send it to Claude to add.
- *   Optional: run installMondayReset once (pick it in the function menu, click Run) to
- *   uncheck every chore box automatically early each Monday morning.
+ *   6. Run installMondayReset once (pick it in the function menu, click Run). Every
+ *      Sunday at 11 PM it saves each kid's week (points and TV minutes) on the
+ *      "Screen Time" tab, then unchecks every chore box for the new week.
  *
  * If you change this code later: Deploy > Manage deployments > pencil icon >
  * Version: New version > Deploy. The URL stays the same. If Google asks for
@@ -57,6 +58,13 @@ const CHECKS_TAB = 'Chore Checks';
 const CHECK_COL = { submitted: 1, week: 2, row: 3, day: 4, chore: 5, kid: 6, photo: 7, status: 8, note: 9, reviewed: 10 };
 const PHOTO_FOLDER = 'Chore photos';
 const SETTINGS_TAB = 'Kid Settings';   // A Kid, B Emoji
+
+// "Screen Time" tab: settings in A:B, one row per kid per week in D:M, TV time used in O:R.
+const SCREEN_TAB = 'Screen Time';
+const SCREEN_SET = { perPoint: 2, maxWeek: 3, carryMax: 4, dayBonus: 5, goal: 6, reward: 7 };   // rows of column B
+const REWARD_CHOICES = 'B8:B12';
+const HIST_COL = 4;    // D: Week of, Kid, Points, Points possible, Share, TV minutes earned, Carried in, Minutes used, Carried to next week, Family goal met
+const USED_COL = 15;   // O: Date, Kid, Minutes used, Note
 const MAX_PHOTO_CHARS = 3000000;   // about 2 MB of picture
 
 function doGet() {
@@ -83,7 +91,7 @@ function doPost(e) {
 
 function handle(b) {
   const parentActions = ['approve', 'setStatus', 'deleteJob', 'giveBonus', 'resetWeek', 'checkPin',
-    'setChore', 'approveCheck', 'sendBack', 'getPhoto'];
+    'setChore', 'approveCheck', 'sendBack', 'getPhoto', 'logScreen', 'setFamilyReward'];
   if (parentActions.indexOf(b.action) !== -1) {
     if (PARENT_PIN === 'SET-YOUR-PIN') throw new Error('Set PARENT_PIN in the Chores helper script first');
     if (String(b.pin || '') !== PARENT_PIN) throw new Error('Wrong PIN');
@@ -153,6 +161,28 @@ function handle(b) {
         sh.getRange(row, choreDoneColumn(sh, day)).setValue(true);
       }
       log.getRange(r, CHECK_COL.status, 1, 3).setValues([[b.action === 'approveCheck' ? 'Approved' : 'Sent back', clean(b.note, 200), new Date()]]);
+      return { ok: true };
+    }
+
+    case 'logScreen': {
+      const kid = checkKid(b.kid);
+      const mins = Number(b.minutes);
+      if (!Number.isInteger(mins) || mins < 1 || mins > 240) throw new Error('Minutes must be a whole number from 1 to 240');
+      const sh = ss.getSheetByName(SCREEN_TAB);
+      if (!sh) throw new Error('The Screen Time tab is missing');
+      const col = sh.getRange(2, USED_COL, sh.getMaxRows() - 1, 1).getValues();
+      const i = col.findIndex(r => r[0] === '' || r[0] === null);
+      if (i === -1) throw new Error('The TV time log is full');
+      sh.getRange(i + 2, USED_COL, 1, 4).setValues([[new Date(), kid, mins, clean(b.note, 100)]]);
+      return { ok: true };
+    }
+
+    case 'setFamilyReward': {
+      const sh = ss.getSheetByName(SCREEN_TAB);
+      const choices = sh.getRange(REWARD_CHOICES).getValues().map(r => String(r[0]).trim()).filter(String);
+      const reward = String(b.reward || '').trim();
+      if (choices.indexOf(reward) === -1) throw new Error('Pick one of the reward choices');
+      sh.getRange(SCREEN_SET.reward, 2).setValue(reward);
       return { ok: true };
     }
 
@@ -300,8 +330,13 @@ function photoFolder() {
   return it.hasNext() ? it.next() : DriveApp.createFolder(PHOTO_FOLDER);
 }
 
-/** Unchecks every chore box on the Chores tab. Used by "Start a new week" and the Monday trigger. */
+/**
+ * Saves each kid's week on the Screen Time tab (points, TV minutes earned, carried in,
+ * used, carried over, family goal), then unchecks every chore box.
+ * Used by "Start a new week" and the Sunday-night trigger.
+ */
 function resetChecks() {
+  try { closeWeek(); } catch (err) { console.error('closeWeek failed: ' + err); }
   const sh = SpreadsheetApp.openById(SHEET_ID).getSheetByName(CHORES_TAB);
   const n = CHORES_LAST_ROW - CHORES_FIRST_ROW + 1;
   dayColumns(sh).forEach(c => {
@@ -311,12 +346,79 @@ function resetChecks() {
   });
 }
 
-/** Run once from the editor to uncheck all chore boxes every Monday between 1 and 2 AM. */
+/**
+ * Run once from the editor. Every Sunday between 11 PM and midnight it saves the week
+ * and unchecks all chore boxes. (Sunday night, before the weekly rotations move on.)
+ */
 function installMondayReset() {
   ScriptApp.getProjectTriggers()
     .filter(t => t.getHandlerFunction() === 'resetChecks')
     .forEach(t => ScriptApp.deleteTrigger(t));
-  ScriptApp.newTrigger('resetChecks').timeBased().onWeekDay(ScriptApp.WeekDay.MONDAY).atHour(1).create();
+  ScriptApp.newTrigger('resetChecks').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(23).create();
+}
+
+/** Works out each kid's points and TV minutes for the week and writes them to the Screen Time tab. */
+function closeWeek() {
+  const ss = SpreadsheetApp.openById(SHEET_ID);
+  const chores = ss.getSheetByName(CHORES_TAB), st = ss.getSheetByName(SCREEN_TAB);
+  if (!st) return;
+  const set = st.getRange(1, 2, 8, 1).getValues().map(r => r[0]);
+  const perPoint = Number(set[SCREEN_SET.perPoint - 1]) || 5, maxWeek = Number(set[SCREEN_SET.maxWeek - 1]) || 60;
+  const carryMax = Number(set[SCREEN_SET.carryMax - 1]) || 0, dayBonus = Number(set[SCREEN_SET.dayBonus - 1]) || 0;
+  const goal = Number(set[SCREEN_SET.goal - 1]) || 0.9;
+
+  // Which week is closing: Monday's run (a late "Start a new week") closes last week.
+  const now = new Date();
+  const back = now.getDay() === 1 ? 7 : (now.getDay() + 6) % 7;
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - back);
+  const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 7);
+  const key = Utilities.formatDate(start, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+
+  // Points from the Chores tab
+  const cols = dayColumns(chores);
+  const head = chores.getRange(CHORES_DAY_ROW + 1, 1, 1, chores.getLastColumn()).getValues()[0].map(v => String(v).trim().toLowerCase());
+  const ptsCol = head.indexOf('points');
+  const last = Math.min(chores.getLastRow(), CHORES_LAST_ROW);
+  const grid = chores.getRange(CHORES_FIRST_ROW, 1, last - CHORES_FIRST_ROW + 1, chores.getLastColumn());
+  const vals = grid.getValues(), shown = grid.getDisplayValues();
+  const tally = {};
+  KIDS.forEach(k => tally[k] = { earned: 0, possible: 0, days: cols.map(() => ({ has: false, all: true })) });
+  vals.forEach((r, i) => {
+    if (!String(r[0]).trim()) return;
+    const pts = ptsCol >= 0 && r[ptsCol] !== '' ? Number(r[ptsCol]) || 0 : 1;
+    cols.forEach(c => {
+      const who = String(shown[i][c.who - 1]).trim();
+      if (!tally[who]) return;
+      const t = tally[who], done = r[c.done - 1] === true;
+      t.possible += pts; if (done) t.earned += pts;
+      t.days[c.day].has = true; if (!done) t.days[c.day].all = false;
+    });
+  });
+  KIDS.forEach(k => tally[k].days.forEach(d => { if (d.has) { tally[k].possible += dayBonus; if (d.all) tally[k].earned += dayBonus; } }));
+
+  // Carried in (last saved week) and TV time used this week
+  const hist = st.getRange(2, HIST_COL, st.getMaxRows() - 1, 10).getValues();
+  const carryIn = {};
+  hist.forEach(h => { const wk = String(h[0]); if (wk && wk < key && tally[h[1]] !== undefined) {
+    if (!carryIn[h[1]] || carryIn[h[1]].wk < wk) carryIn[h[1]] = { wk, mins: Number(h[8]) || 0 }; } });
+  const used = {};
+  st.getRange(2, USED_COL, st.getMaxRows() - 1, 3).getValues().forEach(u => {
+    if (u[0] instanceof Date && u[0] >= start && u[0] < end && tally[u[1]] !== undefined) used[u[1]] = (used[u[1]] || 0) + (Number(u[2]) || 0);
+  });
+
+  const share = k => tally[k].possible ? tally[k].earned / tally[k].possible : 1;
+  const met = KIDS.every(k => !tally[k].possible || share(k) >= goal) ? 'Yes' : 'No';
+  const rows = KIDS.map(k => {
+    const t = tally[k], cin = carryIn[k] ? carryIn[k].mins : 0, u = used[k] || 0;
+    const earnedMin = Math.min(maxWeek, t.earned * perPoint);
+    return [key, k, t.earned, t.possible, share(k), earnedMin, cin, u, Math.min(carryMax, Math.max(0, earnedMin + cin - u)), met];
+  });
+
+  // Replace this week's rows if it was already saved, otherwise add after the last saved week.
+  let at = hist.findIndex(h => String(h[0]) === key);
+  if (at === -1) { at = hist.findIndex(h => !String(h[0])); }
+  if (at === -1) throw new Error('The Screen Time history is full');
+  st.getRange(at + 2, HIST_COL, rows.length, 10).setValues(rows);
 }
 
 function dayColumns(sh) {
