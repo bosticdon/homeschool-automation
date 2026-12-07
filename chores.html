@@ -6,6 +6,10 @@
     <meta name="theme-color" content="#070a14">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Chores">
+    <link rel="apple-touch-icon" href="icons/chores-180.png">
+    <link rel="icon" type="image/png" href="icons/chores-180.png">
+    <link rel="manifest" href="chores.webmanifest">
     <title>Bostic Chores</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -59,7 +63,7 @@
 
         <nav class="px-3 space-y-1" id="side-nav"></nav>
 
-        <div class="px-6 mt-8 mb-3 label">Family</div>
+        <div class="px-6 mt-8 mb-3 label" id="side-family-label">Family</div>
         <div class="px-3 space-y-1 scroll flex-1" id="side-kids"></div>
 
         <div class="p-4 space-y-2 border-t hairline">
@@ -81,6 +85,7 @@
                 <h1 class="text-[26px] md:text-[34px] leading-tight font-extrabold tracking-tight truncate" id="top-title">Today</h1>
             </div>
             <div id="top-ring" class="shrink-0 hidden sm:block"></div>
+            <button onclick="showPicker()" id="top-switch" class="tap shrink-0 h-11 pl-1.5 pr-4 rounded-2xl panel flex items-center gap-2 text-sm font-bold text-slate-200"></button>
             <button onclick="toggleParent()" id="top-parent" class="lg:hidden tap shrink-0 w-11 h-11 rounded-2xl panel flex items-center justify-center"></button>
         </header>
 
@@ -96,6 +101,11 @@
 <nav class="lg:hidden fixed bottom-0 inset-x-0 z-30 safe-b bg-[#0b0f1c]/85 backdrop-blur-xl border-t hairline">
     <div class="grid grid-cols-5 max-w-2xl mx-auto" id="bottom-nav"></div>
 </nav>
+
+<!-- ===== WHO'S DOING CHORES? (start screen for the shared iPad) ===== -->
+<div id="picker" class="hidden fixed inset-0 z-[35] app-bg overflow-y-auto">
+    <div class="min-h-full flex flex-col items-center justify-center px-6 py-[max(env(safe-area-inset-top),2.5rem)]" id="picker-body"></div>
+</div>
 
 <!-- ===== TOASTS ===== -->
 <div id="toasts" class="fixed z-50 bottom-24 lg:bottom-6 right-4 left-4 lg:left-auto flex flex-col items-end gap-2 pointer-events-none"></div>
@@ -146,7 +156,11 @@
 
     // ================= State =================
     const params = new URLSearchParams(location.search);
-    let kid = matchKid(params.get('kid')) || store('chores-kid') || '';
+    // One shared iPad: every visit starts on the "Who's doing chores?" screen unless the link names a kid.
+    let kid = matchKid(params.get('kid'));
+    let picking = !kid && params.get('board') === null;
+    const IDLE_MINUTES = 3;            // go back to the start screen after this long without a tap
+    let lastTouch = Date.now();
     let view = (location.hash || '').slice(1) || store('chores-view') || 'today';
     if (!VIEWS.some(v => v.id === view)) view = 'today';
     let parentPin = sessionGet('chores-pin');
@@ -300,11 +314,69 @@
     }
     function pickKid(name) {
         kid = name; suKid = name || suKid;
-        store('chores-kid', kid || null);
         history.replaceState(null, '', urlFor());
         render();
     }
-    function urlFor() { const u = new URL(location.href); kid ? u.searchParams.set('kid', kid) : u.searchParams.delete('kid'); u.hash = view; return u; }
+
+    // ----- Start screen -----
+    function showPicker() {
+        picking = true; kid = '';
+        if (parentPin) { parentPin = ''; sessionSet('chores-pin', ''); }
+        if (proof) closeProof();
+        closePin();
+        history.replaceState(null, '', urlFor());
+        render();
+    }
+    function choose(name) {
+        if (name === 'parent') return pinThen(() => { choose(''); go('checks'); });
+        picking = false; kid = name; suKid = name; view = 'today';
+        history.replaceState(null, '', urlFor());
+        render();
+        document.getElementById('view').scrollTop = 0;
+    }
+    function renderPicker() {
+        const el = document.getElementById('picker');
+        el.classList.toggle('hidden', !picking);
+        if (!picking) return;
+        const tile = k => {
+            const s = dayStats(k.name, todayIdx), left = s.a - s.d;
+            const waiting = checks.filter(c => c.kid === k.name && c.status === 'Waiting').length;
+            const back = chores.some(c => c.days.some((d, i) => d.who === k.name && cellState(c.row, i, d).s === 'back'));
+            const line = !loaded ? '&nbsp;' : back ? '<span class="text-rose-300">Something to fix</span>'
+                : !s.a ? 'Free today' : !left ? `<span style="color:${k.color}">All done!</span>`
+                : waiting && waiting >= left ? '<span class="text-amber-300">Waiting for sign-off</span>' : `${left} chore${left > 1 ? 's' : ''} left`;
+            return `<button onclick="choose('${k.name}')" class="tap group flex flex-col items-center gap-3 p-4 rounded-[32px] hover:bg-white/[.04] focus:bg-white/[.05]">
+                <span class="relative">${avatar(k.name, 120)}
+                    ${loaded && s.a ? `<span class="absolute -inset-2 pointer-events-none">${ring(s.d / s.a, 136, k.color, 5)}</span>` : ''}
+                    ${loaded && s.a && !left ? `<span class="absolute -bottom-1 -right-1 w-10 h-10 rounded-full flex items-center justify-center text-slate-950 border-4 border-[#070a14]" style="background:${k.color}">${icon(CHECK, 'w-5 h-5')}</span>` : ''}
+                </span>
+                <span class="text-xl font-extrabold tracking-tight mt-2">${esc(k.name)}</span>
+                <span class="text-sm text-slate-400 -mt-2">${line}</span></button>`;
+        };
+        document.getElementById('picker-body').innerHTML = `
+            <div class="text-center mb-10 fade-in">
+                <div class="mx-auto mb-5 w-16 h-16 rounded-[22px] bg-gradient-to-br from-emerald-400 to-teal-600 shadow-lg shadow-emerald-500/25 flex items-center justify-center">
+                    ${icon('<path d="M9 12l2 2 4-4"/><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/>', 'w-8 h-8 text-white')}</div>
+                <div class="label">${new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</div>
+                <h1 class="text-4xl md:text-5xl font-extrabold tracking-tight mt-2">Who's doing chores?</h1>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 md:gap-6 w-full max-w-5xl fade-in">${KIDS.map(tile).join('')}</div>
+            <div class="flex flex-wrap justify-center gap-3 mt-12 fade-in">
+                <button onclick="choose('')" class="tap h-12 px-5 rounded-2xl panel flex items-center gap-2 font-bold text-slate-200">${icon('<circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M15 14.5c3 0 6 1.8 6 5"/>')}Family board</button>
+                <button onclick="choose('parent')" class="tap h-12 px-5 rounded-2xl panel flex items-center gap-2 font-bold text-amber-200">${icon('<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>')}Parent</button>
+            </div>`;
+    }
+    // Hand the iPad to the next kid: back to the start screen after a few idle minutes.
+    ['pointerdown', 'keydown', 'scroll'].forEach(ev => document.addEventListener(ev, () => { lastTouch = Date.now(); }, { capture: true, passive: true }));
+    setInterval(() => {
+        if (!picking && Date.now() - lastTouch > IDLE_MINUTES * 60000 && !(proof && proof.photo)) showPicker();
+    }, 15000);
+    function urlFor() {
+        const u = new URL(location.href);
+        kid ? u.searchParams.set('kid', kid) : u.searchParams.delete('kid');
+        !kid && !picking ? u.searchParams.set('board', '') : u.searchParams.delete('board');
+        u.hash = picking ? '' : view; return u;
+    }
 
     // ================= Actions =================
     // Kids can't check a box themselves: they send a photo, or a parent signs in and checks it.
@@ -574,6 +646,7 @@
 
     // ================= Render =================
     function render() {
+        renderPicker();
         renderChrome();
         const el = document.getElementById('view');
         if (!loaded) {
@@ -625,6 +698,17 @@
         const everyone = `<button onclick="pickKid('')" class="tap w-full flex items-center gap-3 px-3 py-2.5 rounded-xl ${!kid ? 'bg-white/[.07]' : 'hover:bg-white/[.03]'}">
             <span class="w-9 h-9 rounded-full panel flex items-center justify-center text-slate-300">${icon('<circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M15 14.5c3 0 6 1.8 6 5"/>', 'w-[18px] h-[18px]')}</span>
             <span class="flex-1 text-left text-sm font-semibold ${!kid ? 'text-white' : 'text-slate-300'}">Everyone</span></button>`;
+        document.getElementById('side-family-label').textContent = kid ? 'Signed in' : 'Family';
+        document.getElementById('top-kids').classList.toggle('hidden', !!kid);
+        const sw = document.getElementById('top-switch');
+        sw.innerHTML = kid ? `${avatar(kid, 32)}<span class="hidden sm:inline">${esc(short(kid))} ·</span> Switch` : `${icon('<circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M15 14.5c3 0 6 1.8 6 5"/>', 'w-5 h-5 ml-1.5')}Switch`;
+        if (kid) {
+            const k = K(kid), s = weekStats(kid);
+            document.getElementById('side-kids').innerHTML = `<div class="rounded-2xl panel p-4 mx-0.5 space-y-4">
+                <div class="flex items-center gap-3">${avatar(kid, 48)}<div class="min-w-0"><div class="font-extrabold truncate">${esc(kid)}</div>
+                <div class="text-xs text-slate-400">${s.d} of ${s.a} this week</div></div></div>
+                <button onclick="showPicker()" class="tap w-full h-11 rounded-xl font-bold text-slate-950" style="background:${k.color}">Switch person</button></div>`;
+        } else
         document.getElementById('side-kids').innerHTML = everyone + KIDS.map(k => {
             const s = dayStats(k.name, todayIdx), sel = kid === k.name;
             return `<button onclick="pickKid('${k.name}')" class="tap w-full flex items-center gap-3 px-3 py-2 rounded-xl ${sel ? 'bg-white/[.07]' : 'hover:bg-white/[.03]'}">
