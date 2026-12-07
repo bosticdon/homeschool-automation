@@ -67,6 +67,7 @@
         <div class="px-3 space-y-1 scroll flex-1" id="side-kids"></div>
 
         <div class="p-4 space-y-2 border-t hairline">
+            <button id="side-full" onclick="toggleFullscreen()" class="hidden tap w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold text-slate-300 hover:bg-white/5"></button>
             <button id="side-parent" onclick="toggleParent()" class="tap w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold"></button>
             <a id="side-dash" href="./" class="tap w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold text-slate-300 hover:bg-white/5">
                 <svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10 12 5 2 10l10 5 10-5z"/><path d="M6 12v5c3 2 9 2 12 0v-5"/></svg>
@@ -85,6 +86,7 @@
                 <h1 class="text-[26px] md:text-[34px] leading-tight font-extrabold tracking-tight truncate" id="top-title">Today</h1>
             </div>
             <div id="top-ring" class="shrink-0 hidden sm:block"></div>
+            <button onclick="toggleFullscreen()" id="top-full" class="hidden lg:hidden tap shrink-0 w-11 h-11 rounded-2xl panel items-center justify-center text-slate-300" title="Full screen"></button>
             <button onclick="showPicker()" id="top-switch" class="tap shrink-0 h-11 pl-1.5 pr-4 rounded-2xl panel flex items-center gap-2 text-sm font-bold text-slate-200"></button>
             <button onclick="toggleParent()" id="top-parent" class="lg:hidden tap shrink-0 w-11 h-11 rounded-2xl panel flex items-center justify-center"></button>
         </header>
@@ -104,6 +106,7 @@
 
 <!-- ===== WHO'S DOING CHORES? (start screen for the shared iPad) ===== -->
 <div id="picker" class="hidden fixed inset-0 z-[35] app-bg overflow-y-auto">
+    <button id="picker-full" onclick="toggleFullscreen()" class="hidden absolute top-5 right-5 tap h-11 px-4 rounded-2xl panel items-center gap-2 text-sm font-bold text-slate-300"></button>
     <div class="min-h-full flex flex-col items-center justify-center px-6 py-[max(env(safe-area-inset-top),2.5rem)]" id="picker-body"></div>
 </div>
 
@@ -231,13 +234,14 @@
         const dayCols = [];
         dayRow.forEach((c, i) => { const d = DAYS.indexOf(txt(c)); if (d !== -1 && dayCols[d] === undefined) dayCols[d] = i; });
         const col = name => head.findIndex(c => txt(c).toLowerCase() === name);
-        const cName = Math.max(0, col('chore')), cFreq = col('how often');
+        const cName = Math.max(0, col('chore')), cFreq = col('how often'), cPts = col('points');
         const first = dayRowIdx + 2;
         const list = [];
         rows.slice(first).forEach((r, i) => {
             const name = txt(r[cName]);
             if (!name) return;
-            list.push({ row: first + i + 1, name, freq: cFreq >= 0 ? txt(r[cFreq]) : '',
+            const pv = cPts >= 0 ? val(r[cPts]) : '';
+            list.push({ row: first + i + 1, name, freq: cFreq >= 0 ? txt(r[cFreq]) : '', points: pv === '' ? 1 : Number(pv) || 0,
                 days: dayCols.map(ci => ({ who: txt(r[ci]), done: val(r[ci + 1]) === true })) });
         });
         chores = list;
@@ -286,6 +290,67 @@
         return { s: 'todo' };
     }
 
+    // ----- TV time from chore points ("Screen Time" tab) -----
+    let screen = { perPoint: 5, maxWeek: 60, carryMax: 15, dayBonus: 2, goal: 0.9, reward: '', choices: [], tvDays: [4, 5, 6] };
+    let tvHistory = [], tvUsed = [];
+    function gvizDate(v) {
+        const m = String(v || '').match(/Date\((\d+),(\d+),(\d+)(?:,(\d+),(\d+),?(\d+)?)?\)/);
+        return m ? new Date(+m[1], +m[2], +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)) : null;
+    }
+    async function loadScreen() {
+        try {
+            const [nums, texts, hist, used] = await Promise.all([gviz('Screen Time', 'B2:B6'), gviz('Screen Time', 'B7:B13'),
+                gviz('Screen Time', 'D2:M1000'), gviz('Screen Time', 'O2:R1000')]);
+            const n = (i, d) => { const v = val((nums[i] || [])[0]); return v === '' ? d : Number(v); };
+            const t = i => txt((texts[i] || [])[0]);
+            const days = t(6).split(/[^A-Za-z]+/).map(d => DAYS.indexOf(d.slice(0, 1).toUpperCase() + d.slice(1, 3).toLowerCase())).filter(i => i >= 0);
+            screen = { perPoint: n(0, 5), maxWeek: n(1, 60), carryMax: n(2, 15), dayBonus: n(3, 0), goal: n(4, 0.9),
+                reward: t(0), choices: [1, 2, 3, 4, 5].map(t).filter(Boolean), tvDays: days.length ? days : [4, 5, 6] };
+            tvHistory = hist.filter(r => txt(r[0])).map(r => ({ week: txt(r[0]), kid: txt(r[1]), carryOut: Number(val(r[8])) || 0 }));
+            tvUsed = used.map(r => ({ date: gvizDate(val(r[0])), kid: txt(r[1]), mins: Number(val(r[2])) || 0 })).filter(u => u.date && u.kid);
+        } catch (e) { /* tab missing: keep defaults */ }
+    }
+    function weekStart() { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate() - todayIdx); }
+    // This week's points and TV minutes for one kid (same math the Chores helper saves on Sunday night).
+    function tvFor(name) {
+        let earned = 0, possible = 0;
+        const days = DAYS.map(() => ({ has: false, all: true }));
+        chores.forEach(c => c.days.forEach((d, i) => {
+            if (d.who !== name) return;
+            possible += c.points; if (d.done) earned += c.points;
+            days[i].has = true; if (!d.done) days[i].all = false;
+        }));
+        let bonusDays = 0;
+        days.forEach(d => { if (d.has) { possible += screen.dayBonus; if (d.all) { earned += screen.dayBonus; bonusDays++; } } });
+        const wk = weekKey(), start = weekStart(), end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 7);
+        const prev = tvHistory.filter(h => h.kid === name && h.week < wk).sort((a, b) => a.week < b.week ? 1 : -1)[0];
+        const carryIn = prev ? prev.carryOut : 0;
+        const used = tvUsed.filter(u => u.kid === name && u.date >= start && u.date < end).reduce((a, u) => a + u.mins, 0);
+        const earnedMin = Math.min(screen.maxWeek, earned * screen.perPoint);
+        return { earned, possible, bonusDays, share: possible ? earned / possible : null, earnedMin, carryIn, used,
+            left: Math.max(0, earnedMin + carryIn - used), toMax: Math.max(0, Math.ceil((screen.maxWeek - earnedMin) / (screen.perPoint || 5))) };
+    }
+    function familyGoal() {
+        const kids = KIDS.map(k => ({ name: k.name, t: tvFor(k.name) })).filter(x => x.t.possible);
+        const behind = kids.filter(x => x.t.share < screen.goal);
+        return { kids, behind, met: kids.length > 0 && !behind.length };
+    }
+    function nextTvDay() {
+        for (let i = 0; i < 7; i++) { const d = (todayIdx + i) % 7; if (screen.tvDays.includes(d)) return i === 0 ? 'today' : DAY_NAMES[d]; }
+        return '';
+    }
+    function logTV(name, mins, el) {
+        if (!parentPin) return pinThen(() => logTV(name, mins, el));
+        tvUsed.push({ date: new Date(), kid: name, mins });
+        render(); toast(`Logged ${mins} min for ${short(name)}. Enjoy the show!`, 'ok');
+        save('logScreen', { kid: name, minutes: mins, pin: parentPin });
+    }
+    function setFamilyReward(choice) {
+        if (!parentPin) return pinThen(() => setFamilyReward(choice));
+        screen.reward = choice; render();
+        save('setFamilyReward', { reward: choice, pin: parentPin });
+    }
+
     async function loadAvatars() {
         const next = {};
         KIDS.forEach(k => { const v = store('chores-emoji-' + k.name); if (v) next[k.name] = v; });
@@ -329,7 +394,7 @@
 
     async function loadAll() {
         try {
-            await Promise.all([loadChores(), loadJobs(), loadChecks(), loadAvatars()]);
+            await Promise.all([loadChores(), loadJobs(), loadChecks(), loadAvatars(), loadScreen()]);
             loaded = true; loadError = ''; lastSync = new Date();
         } catch (e) {
             console.error(e);
@@ -372,6 +437,27 @@
         history.replaceState(null, '', urlFor());
         render();
     }
+
+    // ----- Full screen (hides the address bar on computers and Android; on iPad use Add to Home Screen) -----
+    const canFull = !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
+    const isApp = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || navigator.standalone === true;
+    function isFull() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+    function toggleFullscreen() {
+        const el = document.documentElement;
+        try {
+            if (isFull()) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+            else (el.requestFullscreen || el.webkitRequestFullscreen).call(el);
+        } catch (e) { toast('Full screen is not available in this browser. Try F11, or Add to Home Screen on iPad.', 'info'); }
+    }
+    function drawFullButtons() {
+        const show = canFull && !isApp, full = isFull();
+        const ic = full ? '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>' : '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>';
+        const side = document.getElementById('side-full'), top = document.getElementById('top-full'), pk = document.getElementById('picker-full');
+        side.classList.toggle('hidden', !show); side.innerHTML = icon(ic) + (full ? 'Exit full screen' : 'Full screen');
+        top.classList.toggle('hidden', !show); top.classList.toggle('flex', show); top.innerHTML = icon(ic);
+        pk.classList.toggle('hidden', !show); pk.classList.toggle('flex', show); pk.innerHTML = icon(ic) + (full ? 'Exit full screen' : 'Full screen');
+    }
+    ['fullscreenchange', 'webkitfullscreenchange'].forEach(ev => document.addEventListener(ev, drawFullButtons));
 
     // ----- Start screen -----
     function showPicker() {
@@ -702,6 +788,7 @@
 
     // ================= Render =================
     function render() {
+        drawFullButtons();
         renderPicker();
         renderChrome();
         const el = document.getElementById('view');
@@ -812,7 +899,8 @@
             <span class="flex-1 min-w-0">
                 <span class="block font-bold ${big ? 'text-lg' : 'text-[15px]'} ${done ? 'text-white/60 line-through decoration-2' : 'text-white'}">${esc(c.name)}</span>
                 ${sub}${freqTag(c.freq) ? `<span class="inline-block mt-1">${freqTag(c.freq)}</span>` : ''}
-            </span></button>`;
+            </span>
+            ${c.points ? `<span class="shrink-0 text-xs font-extrabold px-2 py-1 rounded-lg ${done ? 'text-white/50' : 'bg-white/[.05] text-slate-300'}">+${c.points}</span>` : ''}</button>`;
     }
 
     function viewToday() {
@@ -835,6 +923,7 @@
                         : emptyState('A free day', 'No chores on your list today. Extra jobs can earn you points.', '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2"/>')}
                 </div>
                 <div class="space-y-4">
+                    ${tvCard(kid, true)}
                     <div class="rounded-3xl panel p-5">
                         <div class="label mb-3">Tomorrow</div>
                         ${tmr.length ? `<div class="space-y-2">${tmr.map(x => `<div class="flex items-center gap-3 text-sm"><span class="w-1.5 h-1.5 rounded-full" style="background:${k.color}"></span><span class="text-slate-200">${esc(x.c.name)}</span></div>`).join('')}</div>`
@@ -850,7 +939,7 @@
                         <div class="text-xs text-slate-400">${r.owed > 0 ? `<span class="text-amber-300 font-bold">${r.owed} bonus ready!</span>` : settings.need ? `${r.toNext ?? settings.need} more to your next bonus` : ''}</div></div></button>` : ''}
                 </div></div>`;
         }
-        return `<div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-5 h-full xl:min-h-[calc(100dvh-170px)]">${KIDS.map(k => {
+        return familyCard(true) + `<div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-5 mt-4 xl:min-h-[calc(100dvh-280px)]">${KIDS.map(k => {
             const list = choresFor(k.name, todayIdx), s = dayStats(k.name, todayIdx), all = s.a && s.d === s.a;
             return `<section class="rounded-3xl panel p-4 flex flex-col gap-3 ${all ? 'ring-1' : ''}" style="${all ? `--tw-ring-color:${k.color}66` : ''}">
                 <button onclick="pickKid('${k.name}')" class="tap flex items-center gap-3 text-left -m-1 p-1 rounded-2xl hover:bg-white/[.03]">
@@ -997,11 +1086,69 @@
     }
 
     // ---------- Rewards ----------
+    // ----- TV time and family goal cards -----
+    function tvCard(name, compact) {
+        const t = tvFor(name), k = K(name), when = nextTvDay(), tvToday = when === 'today';
+        const pct = screen.maxWeek ? t.earnedMin / screen.maxWeek : 0;
+        const status = tvToday ? (t.left ? 'TV day! Ask a parent to start your time.' : 'No TV time left this week.')
+            : `Saved for the weekend. TV opens ${when}.`;
+        const chips = parentPin && !compact ? `<div class="w-full pt-1"><div class="label mb-2 text-left">Log TV watched</div><div class="grid grid-cols-4 gap-2">${[15, 30, 45, 60].map(m =>
+            `<button onclick="logTV('${k.name}', ${m}, this)" ${m > t.left ? 'disabled' : ''} class="tap h-10 rounded-xl text-sm font-extrabold ${m > t.left ? 'bg-white/[.03] text-slate-600' : 'text-slate-950'}" style="${m > t.left ? '' : `background:${k.color}`}">${m}</button>`).join('')}</div></div>` : '';
+        if (compact) return `<button onclick="go('rewards')" class="tap w-full text-left rounded-3xl p-5 flex items-center gap-4 border" style="background:linear-gradient(135deg,${k.color}1f,transparent);border-color:${k.color}40">
+            ${ring(pct, 64, k.color, 6, icon('<rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/>', 'w-6 h-6'))}
+            <div class="min-w-0"><div class="text-2xl font-extrabold">${t.left} <span class="text-sm font-semibold text-slate-400">min of TV</span></div>
+            <div class="text-xs text-slate-300/80">${t.earnedMin} of ${screen.maxWeek} earned${t.carryIn ? ` · +${t.carryIn} carried over` : ''}</div>
+            <div class="text-xs font-semibold mt-1" style="color:${k.color}">${status}</div></div></button>`;
+        return `<section class="rounded-3xl panel p-5 flex flex-col items-center text-center gap-3">
+            <div class="flex items-center gap-2 self-stretch">${avatar(name, 32)}<span class="font-extrabold truncate">${esc(name)}</span></div>
+            ${ring(pct, 132, k.color, 10, `<div><div class="text-4xl font-extrabold">${t.left}</div><div class="text-[11px] text-slate-400 font-semibold">min to watch</div></div>`)}
+            <div class="text-sm text-slate-300">${t.earned} points · ${t.earnedMin} of ${screen.maxWeek} min earned</div>
+            <div class="w-full grid grid-cols-2 gap-2 text-left">
+                <div class="rounded-2xl bg-black/25 p-3"><div class="label">Carried over</div><div class="text-lg font-extrabold">${t.carryIn} min</div></div>
+                <div class="rounded-2xl bg-black/25 p-3"><div class="label">Watched</div><div class="text-lg font-extrabold">${t.used} min</div></div>
+            </div>
+            <div class="text-xs font-semibold" style="color:${k.color}">${t.earnedMin >= screen.maxWeek ? 'Full hour earned!' : `${t.toMax} more point${t.toMax === 1 ? '' : 's'} for the full ${screen.maxWeek} min`}</div>
+            <div class="text-xs text-slate-400">${status}</div>
+            ${chips}
+        </section>`;
+    }
+    function familyCard(compact) {
+        const f = familyGoal(), goalPct = Math.round(screen.goal * 100);
+        const kids = f.kids.map(x => {
+            const k = K(x.name), pct = Math.round((x.t.share || 0) * 100), ok = x.t.share >= screen.goal;
+            return compact
+                ? `<div class="flex items-center gap-2 px-2.5 py-1.5 rounded-full ${ok ? 'bg-emerald-400/15' : 'bg-black/25'}">${avatar(x.name, 22)}<span class="text-xs font-bold ${ok ? 'text-emerald-200' : 'text-slate-300'}">${pct}%</span></div>`
+                : `<div class="flex items-center gap-3">${avatar(x.name, 30)}<div class="flex-1"><div class="flex justify-between text-sm"><span class="font-semibold">${esc(short(x.name))}</span><span class="${ok ? 'text-emerald-300 font-bold' : 'text-slate-400'}">${pct}%</span></div>
+                    <div class="relative h-2 mt-1 rounded-full bg-white/[.06]"><div class="h-full rounded-full" style="width:${Math.min(100, pct)}%;background:${k.color}"></div>
+                    <div class="absolute -top-1 -bottom-1 w-0.5 bg-white/60 rounded" style="left:${goalPct}%"></div></div></div></div>`;
+        }).join('');
+        const head = `<div class="flex items-center gap-4">
+            <div class="w-14 h-14 rounded-2xl bg-fuchsia-400/15 text-3xl flex items-center justify-center">${/dinner/i.test(screen.reward) ? '🍽️' : /pizza/i.test(screen.reward) ? '🍕' : /movie/i.test(screen.reward) ? '🍿' : '🎉'}</div>
+            <div class="flex-1 min-w-0"><div class="label">Family goal this week</div>
+            <div class="text-xl font-extrabold tracking-tight">${esc(screen.reward || 'Pick a reward')}</div>
+            <div class="text-sm text-slate-300/80">${f.met ? 'Everyone is at the goal. Keep it up through Sunday!' : `Everyone needs ${goalPct}% of their chore points. ${f.behind.length} still working on it.`}</div></div>
+            ${f.met ? '<span class="shrink-0 text-xs font-extrabold px-3 py-1.5 rounded-full bg-emerald-400 text-slate-950">On track!</span>' : ''}</div>`;
+        if (compact) return `<button onclick="go('rewards')" class="tap w-full text-left rounded-[28px] p-5 border border-fuchsia-400/20 bg-gradient-to-br from-fuchsia-400/[.10] to-transparent space-y-3">${head}<div class="flex flex-wrap gap-2">${kids}</div></button>`;
+        return `<section class="rounded-[28px] p-5 md:p-6 border border-fuchsia-400/20 bg-gradient-to-br from-fuchsia-400/[.10] to-transparent space-y-5">${head}
+            <div class="grid sm:grid-cols-2 lg:grid-cols-5 gap-4">${kids}</div>
+            ${parentPin && screen.choices.length ? `<div class="flex flex-wrap items-center gap-2"><span class="label mr-1">Reward</span>${screen.choices.map(c =>
+                `<button onclick="setFamilyReward('${esc(c).replace(/'/g, '&#39;')}')" class="tap h-9 px-4 rounded-full text-sm font-bold ${c === screen.reward ? 'bg-fuchsia-300 text-slate-950' : 'bg-black/25 text-slate-300'}">${esc(c)}</button>`).join('')}</div>` : ''}
+        </section>`;
+    }
+
     function viewRewards() {
         const list = kid ? rewards.filter(r => r.kid === kid) : rewards;
-        if (!list.length) return emptyState('No rewards yet', 'Approved extra jobs show up here.', VIEWS[3].icon);
         const need = settings.need || 0;
-        return `<div class="space-y-5">
+        const tvKids = kid ? [kid] : KIDS.map(k => k.name);
+        return `<div class="space-y-6">
+            <div class="space-y-3">
+                <div class="flex flex-wrap items-end justify-between gap-2"><div><div class="text-lg font-extrabold">TV time</div>
+                <div class="text-sm text-slate-400">Every signed-off chore point = ${screen.perPoint} min of TV, up to ${screen.maxWeek} min a week${screen.dayBonus ? `, plus ${screen.dayBonus} bonus points for finishing a whole day` : ''}. TV is ${screen.tvDays.map(d => DAYS[d]).join(', ')}. Up to ${screen.carryMax} unused minutes carry over.</div></div></div>
+                <div class="grid gap-4 ${kid ? 'max-w-xl' : 'sm:grid-cols-2 xl:grid-cols-5'}">${tvKids.map(n => tvCard(n, false)).join('')}</div>
+            </div>
+            ${familyCard(false)}
+            ${list.length ? `<div class="text-lg font-extrabold pt-2">Extra job rewards</div>` : ''}
+            ${!list.length ? '' : `<div class="space-y-5">
             <div class="rounded-[28px] p-5 md:p-6 border border-amber-300/20 bg-gradient-to-br from-amber-300/[.10] via-orange-400/[.04] to-transparent flex flex-wrap items-center gap-6">
                 <div class="flex-1 min-w-[220px]"><div class="text-lg font-extrabold">How rewards work</div><div class="text-sm text-slate-300/80">${rulesLine()}</div></div>
                 ${settings.pay ? `<div class="text-center"><div class="text-2xl font-extrabold text-amber-200">${esc(settings.pay)}</div><div class="label">per point</div></div>` : ''}
@@ -1022,7 +1169,7 @@
                         <div class="flex items-center justify-center gap-2 text-sm font-bold text-amber-100"><span class="text-xl">🎁</span>${r.owed} bonus${r.owed > 1 ? 'es' : ''} ready</div>
                         ${parentPin ? `<button onclick="giveBonus('${esc(r.kid)}')" class="tap w-full py-2 rounded-xl bg-amber-300 text-slate-950 text-xs font-extrabold">Mark as given</button>` : ''}</div>` : ''}
                 </section>`;
-            }).join('')}</div></div>`;
+            }).join('')}</div></div>`}</div>`;
     }
 
     // ================= Start =================
