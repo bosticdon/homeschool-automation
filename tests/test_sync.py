@@ -100,9 +100,11 @@ class MissingRules(unittest.TestCase):
             E(category="HONORS: Projects", name="Honors Project", grade="/ 100", due="Nov 9"),
             E(category="Participation", name="Week 14 | Tuesday", grade="/ 5", due="Nov 10"),
             E(category="HONORS: Minor Grades", name="Quiz Recovery Extra Credit", grade="", due="Nov 16"),
+            E(category="Homework/Classwork/Participation", name="Mozart Word search", grade="/ 100", due="Sep 22"),
         ]
         rows = s.classify_grade_rows(entries, TODAY)
-        self.assertEqual([(r[0], r[4], r[5]) for r in rows], [("Missing", "Projects", "Honors Project")])
+        self.assertEqual([(r[0], r[4], r[5]) for r in rows],
+                         [("Missing", "Homework/Classwork/Participation", "Mozart Word search"), ("Missing", "Projects", "Honors Project")])
 
 
 if __name__ == "__main__":
