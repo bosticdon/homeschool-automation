@@ -1,0 +1,14 @@
+{
+  "name": "Bostic Chores",
+  "short_name": "Chores",
+  "start_url": "chores.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#070a14",
+  "theme_color": "#070a14",
+  "icons": [
+    { "src": "icons/chores-180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "icons/chores-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
