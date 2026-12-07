@@ -116,6 +116,11 @@
 </div>
 <input id="proof-file" type="file" accept="image/*" capture="environment" class="hidden" onchange="photoPicked(this)">
 
+<!-- ===== EMOJI PICKER ===== -->
+<div id="emoji-dlg" class="hidden fixed inset-0 z-40 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this)closeEmoji()">
+    <div class="w-full sm:max-w-2xl max-h-[88dvh] flex flex-col rounded-t-[28px] sm:rounded-[28px] panel-strong bg-[#0d1222] shadow-2xl fade-in" id="emoji-body"></div>
+</div>
+
 <!-- ===== PIN PAD ===== -->
 <div id="pin-dlg" class="hidden fixed inset-0 z-40 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onclick="if(event.target===this)closePin()">
     <div class="w-full max-w-[340px] rounded-[28px] panel-strong bg-[#0d1222] p-6 shadow-2xl fade-in">
@@ -137,6 +142,14 @@
     const SHEET_ID = "1joCg9NZiCzTPAhiIt-LXiT6UVVnTzL19788BVZ1JqA4";
     // Web app URL of the "Chores helper" Apps Script (see apps_script/chores_api.gs). Empty = read-only.
     const CHORES_API_URL = "https://script.google.com/macros/s/AKfycbyNz20ffgJK0CJIZr7Ot5FUBUVD3XAPVkVy-0unnBKLnXZGeskFRUoehgMiG2Adcwwf/exec";
+    // Emoji kids can pick for their picture (saved on the "Kid Settings" tab).
+    const EMOJI_SETS = [
+        { name: 'Space battle', list: ['🚀', '🛸', '🌌', '🪐', '🌠', '☄️', '💫', '🌟', '🌙', '🛰️', '🔭', '🧑‍🚀', '👽', '👾', '🤖', '🦾', '⚔️', '🗡️', '🛡️', '💥', '🔥', '⚡'] },
+        { name: 'Sports', list: ['⚽', '🏀', '🏈', '⚾', '🥎', '🎾', '🏐', '🏉', '🥍', '🏒', '🏑', '🏏', '🥏', '🏓', '🏸', '⛳', '🏌️', '🥊', '🥋', '🤺', '🤼', '🤸', '🤾', '🏋️', '🏃', '🚴', '🚵', '🏊', '🤽', '🏄', '🚣', '🧗', '🏇', '⛸️', '⛷️', '🏂', '🎿', '🛷', '🥌', '🛹', '🛼', '🎳', '🎱', '🎽', '🏆', '🥇', '🏅'] },
+        { name: 'Marksmanship & outdoors', list: ['🎯', '🏹', '🦌', '🦆', '🦃', '🎣', '🏕️', '⛺', '🧭', '🌲', '🛶', '🐎'] },
+        { name: 'Animals', list: ['🦁', '🐯', '🐻', '🐺', '🦊', '🐶', '🐱', '🐴', '🦄', '🐼', '🐨', '🐸', '🐢', '🦖', '🐉', '🦅', '🦉', '🐬', '🦈', '🐙', '🦋', '🐝'] },
+        { name: 'Fun', list: ['⭐', '🌈', '🎸', '🥁', '🎹', '🎨', '📚', '🎮', '🧩', '🎲', '👑', '💎', '🍕', '🍩', '🌻', '🌸'] },
+    ];
     const KIDS = [
         { name: 'John',        color: '#2dd4bf', deep: '#0f766e' },
         { name: 'MaryKathryn', color: '#a78bfa', deep: '#6d28d9' },
@@ -181,10 +194,11 @@
     function icon(paths, cls = 'w-5 h-5') { return `<svg viewBox="0 0 24 24" class="${cls}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`; }
     const CHECK = '<path d="M5 12.5l4.5 4.5L19 7.5"/>';
 
+    let avatars = {};   // kid -> emoji
     function avatar(name, size = 40) {
-        const k = K(name);
-        return `<span class="shrink-0 inline-flex items-center justify-center rounded-full font-extrabold text-white shadow-lg"
-            style="width:${size}px;height:${size}px;font-size:${Math.round(size * .42)}px;background:linear-gradient(135deg,${k.color},${k.deep});box-shadow:0 6px 20px -6px ${k.color}88">${esc((name || '?')[0])}</span>`;
+        const k = K(name), e = avatars[name];
+        return `<span class="shrink-0 inline-flex items-center justify-center rounded-full font-extrabold text-white shadow-lg leading-none"
+            style="width:${size}px;height:${size}px;font-size:${Math.round(size * (e ? .56 : .42))}px;background:linear-gradient(135deg,${k.color},${k.deep});box-shadow:0 6px 20px -6px ${k.color}88">${e ? esc(e) : esc((name || '?')[0])}</span>`;
     }
     function ring(pct, size, color, stroke = 6, inner = '') {
         const r = (size - stroke) / 2, c = 2 * Math.PI * r, off = c * (1 - Math.max(0, Math.min(1, pct)));
@@ -272,9 +286,50 @@
         return { s: 'todo' };
     }
 
+    async function loadAvatars() {
+        const next = {};
+        KIDS.forEach(k => { const v = store('chores-emoji-' + k.name); if (v) next[k.name] = v; });
+        try {
+            (await gviz('Kid Settings', 'A2:B20')).forEach(r => { const n = matchKid(txt(r[0])), e = txt(r[1]); if (n && e) next[n] = e; });
+        } catch (e) { /* tab missing: keep what this device remembers */ }
+        avatars = next;
+    }
+
+    // ----- Emoji picker -----
+    let emojiFor = '';
+    function openEmoji(name) {
+        if (!name) return;
+        emojiFor = name;
+        const k = K(name), cur = avatars[name] || '';
+        document.getElementById('emoji-body').innerHTML = `
+            <div class="flex items-center gap-4 p-6 pb-4 border-b hairline">${avatar(name, 64)}
+                <div class="flex-1 min-w-0"><div class="text-xl font-extrabold">Pick your emoji, ${esc(short(name))}</div>
+                <div class="text-sm text-slate-400">It shows on the start screen and everywhere your name is.</div></div>
+                <button onclick="closeEmoji()" class="tap w-10 h-10 rounded-xl panel flex items-center justify-center text-slate-300">${icon('<path d="M6 6l12 12M18 6 6 18"/>')}</button></div>
+            <div class="scroll flex-1 p-6 pt-4 space-y-6">${EMOJI_SETS.map(set => `
+                <div><div class="label mb-3">${esc(set.name)}</div>
+                <div class="grid grid-cols-6 sm:grid-cols-8 gap-2">${set.list.map(e => `
+                    <button onclick="pickEmoji('${e}')" class="tap aspect-square rounded-2xl text-[32px] flex items-center justify-center ${e === cur ? '' : 'panel hover:bg-white/10'}"
+                        style="${e === cur ? `background:${k.color}33;box-shadow:inset 0 0 0 2px ${k.color}` : ''}">${e}</button>`).join('')}</div></div>`).join('')}
+                <button onclick="pickEmoji('')" class="tap w-full h-12 rounded-2xl panel text-sm font-bold text-slate-300">Use my first letter instead</button>
+            </div>`;
+        document.getElementById('emoji-dlg').classList.remove('hidden');
+    }
+    function closeEmoji() { document.getElementById('emoji-dlg').classList.add('hidden'); emojiFor = ''; }
+    async function pickEmoji(e) {
+        const name = emojiFor;
+        if (!name) return;
+        if (e) avatars[name] = e; else delete avatars[name];
+        store('chores-emoji-' + name, e || null);
+        closeEmoji(); render();
+        if (e) celebrate(name);
+        try { await api('setAvatar', { kid: name, emoji: e }); }
+        catch (err) { if (!/unknown action/i.test(err.message)) toast(err.message, 'error'); }
+    }
+
     async function loadAll() {
         try {
-            await Promise.all([loadChores(), loadJobs(), loadChecks()]);
+            await Promise.all([loadChores(), loadJobs(), loadChecks(), loadAvatars()]);
             loaded = true; loadError = ''; lastSync = new Date();
         } catch (e) {
             console.error(e);
@@ -324,6 +379,7 @@
         if (parentPin) { parentPin = ''; sessionSet('chores-pin', ''); }
         if (proof) closeProof();
         closePin();
+        closeEmoji();
         history.replaceState(null, '', urlFor());
         render();
     }
@@ -705,8 +761,9 @@
         if (kid) {
             const k = K(kid), s = weekStats(kid);
             document.getElementById('side-kids').innerHTML = `<div class="rounded-2xl panel p-4 mx-0.5 space-y-4">
-                <div class="flex items-center gap-3">${avatar(kid, 48)}<div class="min-w-0"><div class="font-extrabold truncate">${esc(kid)}</div>
+                <div class="flex items-center gap-3"><button onclick="openEmoji(kid)" class="tap rounded-full" title="Change my emoji">${avatar(kid, 48)}</button><div class="min-w-0"><div class="font-extrabold truncate">${esc(kid)}</div>
                 <div class="text-xs text-slate-400">${s.d} of ${s.a} this week</div></div></div>
+                <button onclick="openEmoji(kid)" class="tap w-full h-10 rounded-xl panel text-sm font-bold text-slate-200">${avatars[kid] ? 'Change my emoji' : 'Pick my emoji'}</button>
                 <button onclick="showPicker()" class="tap w-full h-11 rounded-xl font-bold text-slate-950" style="background:${k.color}">Switch person</button></div>`;
         } else
         document.getElementById('side-kids').innerHTML = everyone + KIDS.map(k => {
@@ -771,6 +828,7 @@
                         <div class="min-w-0">
                             <div class="text-xl md:text-2xl font-extrabold tracking-tight">${cheerLine(s.d, s.a)}</div>
                             <div class="text-sm text-slate-300/80 mt-1">${DAY_NAMES[todayIdx]}'s list for ${esc(kid)}. Tap a chore when it's done to show a parent.</div>
+                            <button onclick="openEmoji(kid)" class="tap lg:hidden mt-3 h-9 pl-1 pr-3 rounded-full bg-black/25 border hairline inline-flex items-center gap-2 text-xs font-bold text-slate-200">${avatar(kid, 28)}${avatars[kid] ? 'Change my emoji' : 'Pick my emoji'}</button>
                         </div>
                     </div>
                     ${list.length ? `<div class="grid sm:grid-cols-2 2xl:grid-cols-3 gap-3">${list.map(x => choreTile(x.c, todayIdx, x.cell, true)).join('')}</div>`

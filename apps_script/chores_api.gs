@@ -56,6 +56,7 @@ const CHECKS_TAB = 'Chore Checks';
 // G Photo file ID, H Status (Waiting / Approved / Sent back), I Parent note, J Reviewed
 const CHECK_COL = { submitted: 1, week: 2, row: 3, day: 4, chore: 5, kid: 6, photo: 7, status: 8, note: 9, reviewed: 10 };
 const PHOTO_FOLDER = 'Chore photos';
+const SETTINGS_TAB = 'Kid Settings';   // A Kid, B Emoji
 const MAX_PHOTO_CHARS = 3000000;   // about 2 MB of picture
 
 function doGet() {
@@ -152,6 +153,20 @@ function handle(b) {
         sh.getRange(row, choreDoneColumn(sh, day)).setValue(true);
       }
       log.getRange(r, CHECK_COL.status, 1, 3).setValues([[b.action === 'approveCheck' ? 'Approved' : 'Sent back', clean(b.note, 200), new Date()]]);
+      return { ok: true };
+    }
+
+    case 'setAvatar': {
+      const kid = checkKid(b.kid);
+      const emoji = String(b.emoji || '').trim();
+      // Emoji only: short, and no letters, digits or markup.
+      if (emoji && (emoji.length > 16 || /[A-Za-z0-9<>&"'=]/.test(emoji))) throw new Error('Pick an emoji from the list');
+      let sh = ss.getSheetByName(SETTINGS_TAB);
+      if (!sh) { sh = ss.insertSheet(SETTINGS_TAB); sh.appendRow(['Kid', 'Emoji']); }
+      const n = Math.max(sh.getLastRow() - 1, 0);
+      const names = n ? sh.getRange(2, 1, n, 1).getValues().map(r => String(r[0]).trim()) : [];
+      const i = names.indexOf(kid);
+      if (i === -1) sh.appendRow([kid, emoji]); else sh.getRange(i + 2, 2).setValue(emoji);
       return { ok: true };
     }
 
