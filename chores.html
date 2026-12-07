@@ -94,11 +94,17 @@
 
 <!-- ===== BOTTOM TABS (phones / tablets) ===== -->
 <nav class="lg:hidden fixed bottom-0 inset-x-0 z-30 safe-b bg-[#0b0f1c]/85 backdrop-blur-xl border-t hairline">
-    <div class="grid grid-cols-4 max-w-xl mx-auto" id="bottom-nav"></div>
+    <div class="grid grid-cols-5 max-w-2xl mx-auto" id="bottom-nav"></div>
 </nav>
 
 <!-- ===== TOASTS ===== -->
 <div id="toasts" class="fixed z-50 bottom-24 lg:bottom-6 right-4 left-4 lg:left-auto flex flex-col items-end gap-2 pointer-events-none"></div>
+
+<!-- ===== SHOW A PARENT (photo or parent check-off) ===== -->
+<div id="proof-dlg" class="hidden fixed inset-0 z-40 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this)closeProof()">
+    <div class="w-full sm:max-w-md rounded-t-[28px] sm:rounded-[28px] panel-strong bg-[#0d1222] p-6 pb-[max(env(safe-area-inset-bottom),1.5rem)] shadow-2xl fade-in" id="proof-body"></div>
+</div>
+<input id="proof-file" type="file" accept="image/*" capture="environment" class="hidden" onchange="photoPicked(this)">
 
 <!-- ===== PIN PAD ===== -->
 <div id="pin-dlg" class="hidden fixed inset-0 z-40 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onclick="if(event.target===this)closePin()">
@@ -134,6 +140,7 @@
         { id: 'today',   label: 'Today',      icon: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>' },
         { id: 'week',    label: 'Week',       icon: '<rect x="3" y="4" width="18" height="17" rx="3"/><path d="M3 9h18M8 2v4M16 2v4"/><path d="M8 14h.01M12 14h.01M16 14h.01M8 17.5h.01M12 17.5h.01"/>' },
         { id: 'jobs',    label: 'Extra Jobs', icon: '<path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.5 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/>' },
+        { id: 'checks',  label: 'Sign-offs',  icon: '<path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/><path d="M9 12l2 2 4-4"/>' },
         { id: 'rewards', label: 'Rewards',    icon: '<rect x="3" y="8" width="18" height="13" rx="2"/><path d="M12 8v13M3 12h18"/><path d="M12 8c-2-4-6-4-6-1.5S9 8 12 8zM12 8c2-4 6-4 6-1.5S15 8 12 8z"/>' },
     ];
 
@@ -143,7 +150,8 @@
     let view = (location.hash || '').slice(1) || store('chores-view') || 'today';
     if (!VIEWS.some(v => v.id === view)) view = 'today';
     let parentPin = sessionGet('chores-pin');
-    let chores = [], jobs = [], rewards = [];
+    let chores = [], jobs = [], rewards = [], checks = [];
+    const photos = {};   // sign-off row -> picture, loaded for parents
     let settings = { pay: '', need: 0, reward: '' };
     let loaded = false, loadError = '', lastSync = null;
     let suKid = kid;
@@ -224,9 +232,35 @@
         settings = { pay: txt((nums[0] || [])[0]), need: Number(val((nums[1] || [])[0])) || 0, reward: txt((reward[0] || [])[0]) };
     }
 
+    // Photo sign-offs for this week ("Chore Checks" tab, written by the Chores helper).
+    function weekKey() {
+        const d = new Date(); d.setDate(d.getDate() - todayIdx);
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+    async function loadChecks() {
+        let rows = [];
+        try { rows = await gviz('Chore Checks', 'A2:J1000'); } catch (e) { rows = []; }
+        const wk = weekKey();
+        checks = rows.map((r, i) => ({ check: i + 2, submitted: txt(r[0]), week: txt(r[1]), row: Number(val(r[2])), day: DAYS.indexOf(txt(r[3])),
+            chore: txt(r[4]), kid: txt(r[5]), hasPhoto: !!txt(r[6]), status: txt(r[7]), note: txt(r[8]) }))
+            .filter(c => c.week === wk && c.chore);
+    }
+    // Latest sign-off for one box this week, if any.
+    function checkFor(row, day) {
+        for (let i = checks.length - 1; i >= 0; i--) if (checks[i].row === row && checks[i].day === day) return checks[i];
+        return null;
+    }
+    function cellState(row, day, cell) {
+        if (cell.done) return { s: 'done' };
+        const c = checkFor(row, day);
+        if (c && c.status === 'Waiting') return { s: 'waiting', c };
+        if (c && c.status === 'Sent back') return { s: 'back', c };
+        return { s: 'todo' };
+    }
+
     async function loadAll() {
         try {
-            await Promise.all([loadChores(), loadJobs()]);
+            await Promise.all([loadChores(), loadJobs(), loadChecks()]);
             loaded = true; loadError = ''; lastSync = new Date();
         } catch (e) {
             console.error(e);
@@ -273,14 +307,106 @@
     function urlFor() { const u = new URL(location.href); kid ? u.searchParams.set('kid', kid) : u.searchParams.delete('kid'); u.hash = view; return u; }
 
     // ================= Actions =================
+    // Kids can't check a box themselves: they send a photo, or a parent signs in and checks it.
     function toggleChore(row, day, el) {
         const c = chores.find(c => c.row === row);
         if (!c) return;
         const cell = c.days[day];
-        cell.done = !cell.done;
+        if (parentPin) return parentSetChore(row, day, !cell.done);
+        const st = cellState(row, day, cell);
+        if (st.s === 'done') return toast('Checked off. Only a parent can undo it.', 'info');
+        if (st.s === 'waiting') return toast('Sent! Waiting for a parent to sign off.', 'info');
+        openProof(row, day);
+    }
+    function parentSetChore(row, day, done) {
+        const c = chores.find(c => c.row === row);
+        if (!c) return;
+        const cell = c.days[day];
+        cell.done = done;
+        const w = checkFor(row, day); if (w && w.status === 'Waiting') w.status = done ? 'Approved' : 'Sent back';
         render();
-        if (cell.done) { celebrate(cell.who); checkAllDone(cell.who, day); }
-        save('setChore', { row, day, done: cell.done });
+        if (done) { celebrate(cell.who); checkAllDone(cell.who, day); }
+        save('setChore', { row, day, done, pin: parentPin });
+    }
+
+    // ----- "Show a parent" sheet -----
+    let proof = null;   // { row, day, photo }
+    function openProof(row, day) {
+        proof = { row, day, photo: '' };
+        drawProof();
+        document.getElementById('proof-dlg').classList.remove('hidden');
+    }
+    function closeProof() { proof = null; document.getElementById('proof-dlg').classList.add('hidden'); document.getElementById('proof-file').value = ''; }
+    function drawProof(sending) {
+        const c = chores.find(c => c.row === proof.row), cell = c.days[proof.day], k = K(cell.who);
+        const back = cellState(proof.row, proof.day, cell);
+        document.getElementById('proof-body').innerHTML = `
+            <div class="flex items-center gap-3">${avatar(cell.who, 44)}
+                <div class="flex-1 min-w-0"><div class="text-lg font-extrabold truncate">${esc(c.name)}</div>
+                <div class="text-sm text-slate-400">${esc(cell.who)} · ${DAY_NAMES[proof.day]}</div></div>
+                <button onclick="closeProof()" class="tap w-10 h-10 rounded-xl panel flex items-center justify-center text-slate-300">${icon('<path d="M6 6l12 12M18 6 6 18"/>')}</button></div>
+            ${back.s === 'back' ? `<div class="mt-4 rounded-2xl border border-rose-400/30 bg-rose-400/10 px-4 py-3 text-sm text-rose-100"><b>Sent back.</b> ${back.c.note ? esc(back.c.note) : 'Give it another try.'}</div>` : ''}
+            <p class="text-sm text-slate-300 mt-4">Chores get checked off when a parent says they're done. Show a parent one of these ways:</p>
+            ${proof.photo ? `
+                <img src="${proof.photo}" class="mt-4 w-full max-h-[45vh] object-cover rounded-2xl border hairline" alt="Your photo">
+                <div class="grid grid-cols-2 gap-2 mt-3">
+                    <button onclick="document.getElementById('proof-file').click()" class="tap h-12 rounded-2xl panel font-bold text-slate-200">Retake</button>
+                    <button onclick="sendProof(this)" ${sending ? 'disabled' : ''} class="tap h-12 rounded-2xl font-extrabold text-slate-950 ${sending ? 'busy' : ''}" style="background:${k.color}">${sending ? 'Sending...' : 'Send to a parent'}</button>
+                </div>` : `
+                <div class="grid gap-3 mt-4">
+                    <button onclick="document.getElementById('proof-file').click()" class="tap w-full flex items-center gap-4 text-left rounded-2xl p-4 border" style="background:${k.color}1a;border-color:${k.color}55">
+                        <span class="w-12 h-12 rounded-2xl flex items-center justify-center text-slate-950" style="background:${k.color}">${icon('<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>', 'w-6 h-6')}</span>
+                        <span><span class="block font-extrabold">Take a photo</span><span class="block text-sm text-slate-300">A parent will look at it and sign off</span></span></button>
+                    <button onclick="closeProof(); pinThen(() => parentSetChore(${proof.row}, ${proof.day}, true))" class="tap w-full flex items-center gap-4 text-left rounded-2xl p-4 panel hover:bg-white/[.06]">
+                        <span class="w-12 h-12 rounded-2xl bg-amber-400/15 text-amber-300 flex items-center justify-center">${icon('<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>', 'w-6 h-6')}</span>
+                        <span><span class="block font-extrabold">A parent is here</span><span class="block text-sm text-slate-300">They enter the PIN and check it off now</span></span></button>
+                </div>`}`;
+    }
+    // Shrink the picture before sending so it uploads fast.
+    function photoPicked(input) {
+        const f = input.files && input.files[0];
+        if (!f || !proof) return;
+        const url = URL.createObjectURL(f), img = new Image();
+        img.onload = () => {
+            const max = 1280, sc = Math.min(1, max / Math.max(img.width, img.height));
+            const cv = document.createElement('canvas'); cv.width = Math.round(img.width * sc); cv.height = Math.round(img.height * sc);
+            cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+            proof.photo = cv.toDataURL('image/jpeg', 0.72);
+            URL.revokeObjectURL(url); input.value = ''; drawProof();
+        };
+        img.onerror = () => { toast("Couldn't open that picture. Try again.", 'error'); input.value = ''; };
+        img.src = url;
+    }
+    async function sendProof() {
+        if (!proof || !proof.photo) return;
+        const p = proof, c = chores.find(c => c.row === p.row), who = c.days[p.day].who;
+        drawProof(true);
+        try {
+            await api('submitCheck', { row: p.row, day: p.day, kid: who, photo: p.photo });
+            checks.push({ check: -1, row: p.row, day: p.day, chore: c.name, kid: who, hasPhoto: true, status: 'Waiting', note: '', submitted: 'just now' });
+            closeProof(); render(); toast('Sent! A parent will sign off soon.', 'ok');
+            setTimeout(loadAll, 2000);
+        } catch (e) { toast(e.message, 'error'); if (proof) drawProof(); }
+    }
+
+    // ----- Parent sign-off of photos -----
+    async function reviewCheck(check, approve, el) {
+        const x = checks.find(c => c.check === check);
+        if (!x) return;
+        const noteEl = document.getElementById('note-' + check);
+        const note = noteEl ? noteEl.value.trim() : '';
+        x.status = approve ? 'Approved' : 'Sent back';
+        if (approve) { const c = chores.find(c => c.row === x.row); if (c && c.days[x.day]) c.days[x.day].done = true; celebrate(x.kid); }
+        render();
+        const ok = await save(approve ? 'approveCheck' : 'sendBack', { check, note, pin: parentPin });
+        if (ok && approve) checkAllDone(x.kid, x.day);
+    }
+    async function loadPhoto(check) {
+        if (!parentPin || photos[check]) return;
+        photos[check] = 'loading';
+        try { photos[check] = (await api('getPhoto', { check, pin: parentPin })).photo; }
+        catch (e) { photos[check] = 'error'; }
+        if (view === 'checks') render();
     }
     function checkAllDone(name, day) {
         const list = choresFor(name, day);
@@ -348,14 +474,20 @@
     }
 
     // ================= Parent PIN pad (the Apps Script checks the PIN) =================
-    let pinBuf = '';
+    let pinBuf = '', afterPin = null;
     function toggleParent() {
         if (parentPin) { parentPin = ''; sessionSet('chores-pin', ''); toast('Parent mode locked', 'info'); render(); return; }
+        pinThen(null);
+    }
+    // Ask for the PIN, then run fn (if any) once it's accepted.
+    function pinThen(fn) {
         if (!CHORES_API_URL) return toast('Parent mode turns on once the Chores helper is connected.', 'info');
+        if (parentPin) return fn && fn();
+        afterPin = fn;
         pinBuf = ''; drawPin(); document.getElementById('pin-msg').classList.add('hidden');
         document.getElementById('pin-dlg').classList.remove('hidden');
     }
-    function closePin() { document.getElementById('pin-dlg').classList.add('hidden'); }
+    function closePin() { afterPin = null; document.getElementById('pin-dlg').classList.add('hidden'); }
     function drawPin() {
         document.getElementById('pin-dots').innerHTML = Array.from({ length: Math.max(4, pinBuf.length) }, (_, i) =>
             `<span class="w-3.5 h-3.5 rounded-full ${i < pinBuf.length ? 'bg-white' : 'bg-white/15'}"></span>`).join('');
@@ -376,7 +508,9 @@
         const msg = document.getElementById('pin-msg');
         try {
             await api('checkPin', { pin: pinBuf });
+            const fn = afterPin;
             parentPin = pinBuf; sessionSet('chores-pin', pinBuf); closePin(); toast('Parent mode on', 'ok'); render();
+            if (fn) fn();
         } catch (err) { msg.textContent = err.message; msg.classList.remove('hidden'); pinBuf = ''; drawPin(); }
     }
     document.addEventListener('keydown', e => {
@@ -452,7 +586,7 @@
         const typed = {}; let focusId = document.activeElement && document.activeElement.id;
         el.querySelectorAll('input[id]').forEach(i => typed[i.id] = i.value);
         const scroll = el.scrollTop;
-        el.innerHTML = `<div class="${render.lastView === view ? '' : 'fade-in '}h-full">${({ today: viewToday, week: viewWeek, jobs: viewJobs, rewards: viewRewards }[view])()}</div>`;
+        el.innerHTML = `<div class="${render.lastView === view ? '' : 'fade-in '}h-full">${({ today: viewToday, week: viewWeek, jobs: viewJobs, checks: viewChecks, rewards: viewRewards }[view])()}</div>`;
         Object.entries(typed).forEach(([id, v]) => { const i = document.getElementById(id); if (i && v) i.value = v; });
         if (focusId) { const f = document.getElementById(focusId); if (f && f.tagName === 'INPUT') f.focus(); }
         if (render.lastView === view) el.scrollTop = scroll;
@@ -462,7 +596,7 @@
     function renderChrome() {
         const now = new Date();
         document.getElementById('top-date').textContent = now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
-        const titles = { today: kid ? `${greeting()}, ${short(kid)}` : 'Today', week: kid ? `${short(kid)}'s week` : 'This week', jobs: 'Extra jobs', rewards: 'Rewards' };
+        const titles = { today: kid ? `${greeting()}, ${short(kid)}` : 'Today', week: kid ? `${short(kid)}'s week` : 'This week', jobs: 'Extra jobs', checks: 'Sign-offs', rewards: 'Rewards' };
         document.getElementById('top-title').textContent = titles[view];
 
         // Header ring: kid's day, or the family's day
@@ -475,6 +609,7 @@
         // Navigation
         const badge = id => {
             if (id === 'jobs') { const n = jobs.filter(j => j.status === 'Done' && (!kid || j.kid === kid)).length; return n ? `<span class="ml-auto text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-400/15 text-amber-300">${n}</span>` : ''; }
+            if (id === 'checks') { const n = checks.filter(c => c.status === 'Waiting' && (!kid || c.kid === kid)).length; return n ? `<span class="ml-auto text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-400/15 text-amber-300">${n}</span>` : ''; }
             if (id === 'rewards') { const n = rewards.filter(r => r.owed > 0 && (!kid || r.kid === kid)).length; return n ? `<span class="ml-auto w-2 h-2 rounded-full bg-amber-400"></span>` : ''; }
             return '';
         };
@@ -520,16 +655,22 @@
     }
 
     // ---------- Today ----------
+    const CLOCK = '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>';
     function choreTile(c, day, cell, big) {
-        const k = K(cell.who), done = cell.done;
+        const k = K(cell.who), st = cellState(c.row, day, cell), done = st.s === 'done', wait = st.s === 'waiting', back = st.s === 'back';
+        const sub = wait ? `<span class="block text-xs font-semibold text-amber-300 mt-1">Waiting for a parent to sign off</span>`
+            : back ? `<span class="block text-xs font-semibold text-rose-300 mt-1">Sent back${st.c.note ? ': ' + esc(st.c.note) : ''}. Try again</span>`
+            : !done && !parentPin && big ? `<span class="block text-xs text-slate-400 mt-1">Tap when it's done to show a parent</span>` : '';
         return `<button onclick="toggleChore(${c.row}, ${day}, this)"
-            class="tap group w-full flex items-center gap-4 text-left rounded-2xl border ${big ? 'p-5 min-h-[88px]' : 'p-3.5'} ${done ? '' : 'panel hover:bg-white/[.06]'}"
-            style="${done ? `background:linear-gradient(135deg,${k.color}26,${k.color}0d);border-color:${k.color}55` : ''}">
-            <span class="${big ? 'w-11 h-11 rounded-2xl' : 'w-8 h-8 rounded-xl'} shrink-0 flex items-center justify-center border-2 ${done ? 'pop' : 'border-white/20 group-hover:border-white/40'}"
-                style="${done ? `background:${k.color};border-color:${k.color};color:#0b1020` : ''}">${done ? icon(CHECK, big ? 'w-6 h-6' : 'w-5 h-5') : ''}</span>
+            class="tap group w-full flex items-center gap-4 text-left rounded-2xl border ${big ? 'p-5 min-h-[88px]' : 'p-3.5'} ${done || wait || back ? '' : 'panel hover:bg-white/[.06]'}"
+            style="${done ? `background:linear-gradient(135deg,${k.color}26,${k.color}0d);border-color:${k.color}55`
+                : wait ? 'background:rgba(251,191,36,.07);border-color:rgba(251,191,36,.35);border-style:dashed'
+                : back ? 'background:rgba(251,113,133,.07);border-color:rgba(251,113,133,.35)' : ''}">
+            <span class="${big ? 'w-11 h-11 rounded-2xl' : 'w-8 h-8 rounded-xl'} shrink-0 flex items-center justify-center border-2 ${done ? 'pop' : wait ? 'border-amber-300/60 text-amber-300' : 'border-white/20 group-hover:border-white/40'}"
+                style="${done ? `background:${k.color};border-color:${k.color};color:#0b1020` : ''}">${done ? icon(CHECK, big ? 'w-6 h-6' : 'w-5 h-5') : wait ? icon(CLOCK, big ? 'w-6 h-6' : 'w-4 h-4') : ''}</span>
             <span class="flex-1 min-w-0">
                 <span class="block font-bold ${big ? 'text-lg' : 'text-[15px]'} ${done ? 'text-white/60 line-through decoration-2' : 'text-white'}">${esc(c.name)}</span>
-                ${freqTag(c.freq) ? `<span class="inline-block mt-1">${freqTag(c.freq)}</span>` : ''}
+                ${sub}${freqTag(c.freq) ? `<span class="inline-block mt-1">${freqTag(c.freq)}</span>` : ''}
             </span></button>`;
     }
 
@@ -545,7 +686,7 @@
                         ${ring(s.a ? s.d / s.a : 0, 112, k.color, 10, `<div><div class="text-3xl font-extrabold">${s.d}<span class="text-lg text-white/50">/${s.a}</span></div><div class="text-[11px] text-white/60 font-semibold">done</div></div>`)}
                         <div class="min-w-0">
                             <div class="text-xl md:text-2xl font-extrabold tracking-tight">${cheerLine(s.d, s.a)}</div>
-                            <div class="text-sm text-slate-300/80 mt-1">${DAY_NAMES[todayIdx]}'s list for ${esc(kid)}. Tap a chore when it's done.</div>
+                            <div class="text-sm text-slate-300/80 mt-1">${DAY_NAMES[todayIdx]}'s list for ${esc(kid)}. Tap a chore when it's done to show a parent.</div>
                         </div>
                     </div>
                     ${list.length ? `<div class="grid sm:grid-cols-2 2xl:grid-cols-3 gap-3">${list.map(x => choreTile(x.c, todayIdx, x.cell, true)).join('')}</div>`
@@ -592,12 +733,15 @@
                 <div class="font-semibold text-[15px] whitespace-nowrap">${esc(c.name)}</div>${freqTag(c.freq) ? `<div class="mt-1">${freqTag(c.freq)}</div>` : ''}</td>
             ${c.days.map((d, i) => {
                 if (!d.who) return `<td class="px-1.5 py-2 border-t hairline ${i === todayIdx ? 'bg-emerald-400/[.03]' : ''}"><div class="h-11 rounded-xl border border-dashed border-white/[.05]"></div></td>`;
-                const k = K(d.who), dim = kid && d.who !== kid;
+                const k = K(d.who), dim = kid && d.who !== kid, st = cellState(c.row, i, d).s;
                 return `<td class="px-1.5 py-2 border-t hairline ${i === todayIdx ? 'bg-emerald-400/[.03]' : ''}">
-                    <button onclick="toggleChore(${c.row}, ${i}, this)" title="${esc(d.who)}: ${d.done ? 'done' : 'not done yet'}"
-                        class="tap w-full min-w-[84px] h-11 rounded-xl flex items-center justify-center gap-1.5 text-[13px] font-bold border ${dim ? 'opacity-30' : ''}"
-                        style="${d.done ? `background:${k.color};border-color:${k.color};color:#0b1020` : `background:${k.color}10;border-color:${k.color}40;color:${k.color}`}">
-                        ${d.done ? icon(CHECK, 'w-4 h-4') : ''}${esc(short(d.who))}</button></td>`;
+                    <button onclick="toggleChore(${c.row}, ${i}, this)" title="${esc(d.who)}: ${st === 'done' ? 'done' : st === 'waiting' ? 'waiting for sign-off' : st === 'back' ? 'sent back' : 'not done yet'}"
+                        class="tap w-full min-w-[84px] h-11 rounded-xl flex items-center justify-center gap-1.5 text-[13px] font-bold border ${dim ? 'opacity-30' : ''} ${st === 'waiting' ? 'border-dashed' : ''}"
+                        style="${st === 'done' ? `background:${k.color};border-color:${k.color};color:#0b1020`
+                            : st === 'waiting' ? 'background:rgba(251,191,36,.08);border-color:rgba(251,191,36,.5);color:#fcd34d'
+                            : st === 'back' ? 'background:rgba(251,113,133,.08);border-color:rgba(251,113,133,.45);color:#fda4af'
+                            : `background:${k.color}10;border-color:${k.color}40;color:${k.color}`}">
+                        ${st === 'done' ? icon(CHECK, 'w-4 h-4') : st === 'waiting' ? icon(CLOCK, 'w-4 h-4') : ''}${esc(short(d.who))}</button></td>`;
             }).join('')}</tr>`).join('');
         const legend = KIDS.map(k => { const s = weekStats(k.name); return `<button onclick="pickKid('${kid === k.name ? '' : k.name}')" class="tap flex items-center gap-2 px-3 py-2 rounded-2xl ${kid === k.name ? 'bg-white/[.08]' : 'panel'}">
             ${avatar(k.name, 26)}<span class="text-sm font-semibold">${short(k.name)}</span><span class="text-xs text-slate-400">${s.d}/${s.a}</span></button>`; }).join('');
@@ -669,6 +813,45 @@
         if (settings.pay) parts.push(`${esc(settings.pay)} per point`);
         if (settings.need) parts.push(`a bonus every ${settings.need} points${settings.reward ? ` (${esc(settings.reward)})` : ''}`);
         return 'When a parent approves a job, you earn points' + (parts.length ? ': ' + parts.join(' and ') + '.' : '.');
+    }
+
+    // ---------- Sign-offs ----------
+    function viewChecks() {
+        const mine = checks.filter(c => !kid || c.kid === kid);
+        const waiting = mine.filter(c => c.status === 'Waiting');
+        const done = mine.filter(c => c.status !== 'Waiting').slice(-12).reverse();
+        if (parentPin) waiting.forEach(c => { if (c.check > 0 && c.hasPhoto) loadPhoto(c.check); });
+        const card = c => {
+            const ph = photos[c.check];
+            const pic = !c.hasPhoto ? '' : parentPin
+                ? (ph && ph !== 'loading' && ph !== 'error' ? `<img src="${ph}" class="w-full aspect-[4/3] object-cover rounded-2xl border hairline" alt="Photo of ${esc(c.chore)}">`
+                    : `<div class="w-full aspect-[4/3] rounded-2xl bg-black/30 border hairline flex items-center justify-center text-sm text-slate-400">${ph === 'error' ? "Couldn't load the photo" : 'Loading photo...'}</div>`)
+                : `<div class="w-full aspect-[4/3] rounded-2xl bg-black/30 border hairline flex flex-col items-center justify-center gap-2 text-sm text-slate-400">${icon('<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>', 'w-6 h-6')}Photo sent. A parent can see it.</div>`;
+            return `<section class="rounded-3xl panel p-4 space-y-3 fade-in">
+                <div class="flex items-center gap-3">${avatar(c.kid, 40)}
+                    <div class="flex-1 min-w-0"><div class="font-extrabold truncate">${esc(c.chore)}</div>
+                    <div class="text-xs text-slate-400">${esc(c.kid)} · ${DAY_NAMES[c.day] || ''}${c.submitted ? ' · sent ' + esc(c.submitted) : ''}</div></div></div>
+                ${pic}
+                ${parentPin && c.check > 0 ? `<input id="note-${c.check}" maxlength="200" placeholder="Note for ${esc(short(c.kid))} (optional)" class="w-full h-11 rounded-xl bg-black/30 border border-white/10 px-3 text-sm text-white placeholder:text-slate-500">
+                    <div class="grid grid-cols-2 gap-2">
+                        <button onclick="reviewCheck(${c.check}, false, this)" class="tap h-12 rounded-2xl panel font-bold text-rose-300">Send back</button>
+                        <button onclick="reviewCheck(${c.check}, true, this)" class="tap h-12 rounded-2xl bg-emerald-400 text-slate-950 font-extrabold flex items-center justify-center gap-2">${icon(CHECK, 'w-5 h-5')}Sign off</button>
+                    </div>` : ''}
+            </section>`;
+        };
+        return `<div class="space-y-6">
+            ${!parentPin ? `<div class="rounded-[28px] p-5 border border-amber-300/20 bg-gradient-to-br from-amber-300/[.10] to-transparent flex flex-wrap items-center gap-4">
+                <div class="flex-1 min-w-[220px]"><div class="text-lg font-extrabold">Waiting for a parent</div>
+                <div class="text-sm text-slate-300/80">Chores with a photo wait here until a parent signs off. Then they're checked on the board.</div></div>
+                <button onclick="pinThen(null)" class="tap h-11 px-5 rounded-2xl bg-amber-300 text-slate-950 font-extrabold">Parent: review now</button></div>` : ''}
+            ${waiting.length ? `<div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">${waiting.map(card).join('')}</div>`
+                : emptyState('Nothing waiting', 'When a kid sends a photo of a finished chore, it shows up here for a parent to sign off.', VIEWS.find(v => v.id === 'checks').icon)}
+            ${done.length ? `<div><div class="label mb-3">Earlier this week</div><div class="rounded-3xl panel divide-y divide-white/[.06]">${done.map(c => `
+                <div class="flex items-center gap-3 px-4 py-3">${avatar(c.kid, 30)}
+                    <div class="flex-1 min-w-0"><div class="text-sm font-semibold truncate">${esc(c.chore)}</div><div class="text-xs text-slate-400">${esc(short(c.kid))} · ${DAYS[c.day] || ''}${c.note ? ' · ' + esc(c.note) : ''}</div></div>
+                    <span class="text-[11px] font-bold px-2.5 py-1 rounded-full ${c.status === 'Approved' ? 'bg-emerald-400/15 text-emerald-300' : 'bg-rose-400/15 text-rose-300'}">${c.status === 'Approved' ? 'Signed off' : 'Sent back'}</span>
+                </div>`).join('')}</div></div>` : ''}
+        </div>`;
     }
 
     // ---------- Rewards ----------

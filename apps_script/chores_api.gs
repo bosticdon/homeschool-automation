@@ -1,10 +1,15 @@
 /**
  * Chores helper for the Bostic family chore page (chores.html).
  *
- * It lets the chore page save changes to the "Chores" and "Extra Jobs" tabs
- * of the dashboard sheet. Kids can check off chores and sign up for extra jobs.
- * Setting points, approving jobs, giving bonuses and starting a new week need
- * the parent PIN, which is checked here, not in the web page.
+ * It lets the chore page save changes to the "Chores", "Extra Jobs" and
+ * "Chore Checks" tabs of the dashboard sheet.
+ *
+ * Kids can't check off a chore themselves. They send a photo for a parent to
+ * sign off ("Chore Checks" tab, photos go in a private "Chore photos" Drive
+ * folder), or a parent enters the PIN and checks it off. Checking chores,
+ * signing off photos, setting points, approving jobs, giving bonuses and
+ * starting a new week all need the parent PIN, which is checked here, not in
+ * the web page. Kids can still sign up for extra jobs.
  *
  * One-time setup (about 5 minutes):
  *   1. Go to https://script.google.com and click "New project".
@@ -20,7 +25,11 @@
  *   uncheck every chore box automatically early each Monday morning.
  *
  * If you change this code later: Deploy > Manage deployments > pencil icon >
- * Version: New version > Deploy. The URL stays the same.
+ * Version: New version > Deploy. The URL stays the same. If Google asks for
+ * permission again (for example to save photos in Drive), allow it.
+ *
+ * IMPORTANT: this must be its own project from script.google.com/create, not the
+ * project attached to the spreadsheet (that one runs the school dashboard).
  */
 
 const SHEET_ID = '1joCg9NZiCzTPAhiIt-LXiT6UVVnTzL19788BVZ1JqA4';
@@ -41,6 +50,13 @@ const JOB_COL = { date: 1, kid: 2, job: 3, points: 4, status: 5, notes: 6 };
 const STATUSES = ['Signed up', 'Done', 'Approved'];
 // Rewards table: kid names in H9:H13, "Bonuses given" in column L
 const REWARDS_FIRST_ROW = 9, REWARDS_LAST_ROW = 13, REWARDS_KID_COL = 8, BONUS_GIVEN_COL = 12;
+
+const CHECKS_TAB = 'Chore Checks';
+// Chore Checks columns: A Submitted, B Week of, C Chores row, D Day, E Chore, F Kid,
+// G Photo file ID, H Status (Waiting / Approved / Sent back), I Parent note, J Reviewed
+const CHECK_COL = { submitted: 1, week: 2, row: 3, day: 4, chore: 5, kid: 6, photo: 7, status: 8, note: 9, reviewed: 10 };
+const PHOTO_FOLDER = 'Chore photos';
+const MAX_PHOTO_CHARS = 3000000;   // about 2 MB of picture
 
 function doGet() {
   return reply({ ok: true, service: 'chores-helper', kids: KIDS });
@@ -65,7 +81,8 @@ function doPost(e) {
 }
 
 function handle(b) {
-  const parentActions = ['approve', 'setStatus', 'deleteJob', 'giveBonus', 'resetWeek', 'checkPin'];
+  const parentActions = ['approve', 'setStatus', 'deleteJob', 'giveBonus', 'resetWeek', 'checkPin',
+    'setChore', 'approveCheck', 'sendBack', 'getPhoto'];
   if (parentActions.indexOf(b.action) !== -1) {
     if (PARENT_PIN === 'SET-YOUR-PIN') throw new Error('Set PARENT_PIN in the Chores helper script first');
     if (String(b.pin || '') !== PARENT_PIN) throw new Error('Wrong PIN');
@@ -84,7 +101,67 @@ function handle(b) {
       const col = choreDoneColumn(sh, b.day);
       if (!String(sh.getRange(row, 1).getValue()).trim()) throw new Error('No chore on that row');
       sh.getRange(row, col).setValue(b.done === true);
+      // A parent checking it off also settles any photo waiting for that box.
+      closeWaiting(ss, row, Number(b.day), b.done === true ? 'Approved' : 'Sent back', b.done === true ? 'Checked by a parent' : '');
       return { ok: true };
+    }
+
+    case 'submitCheck': {
+      const sh = ss.getSheetByName(CHORES_TAB);
+      const row = toRow(b.row, CHORES_FIRST_ROW, CHORES_LAST_ROW);
+      const day = Number(b.day);
+      const cols = dayColumns(sh).find(x => x.day === day);
+      if (!cols) throw new Error('Unknown day');
+      const kid = checkKid(b.kid);
+      const chore = String(sh.getRange(row, 1).getValue()).trim();
+      if (!chore) throw new Error('No chore on that row');
+      if (String(sh.getRange(row, cols.who).getDisplayValue()).trim() !== kid) throw new Error('That chore is not on ' + kid + "'s list that day");
+      if (sh.getRange(row, cols.done).getValue() === true) throw new Error('That chore is already checked off');
+      const photo = String(b.photo || '');
+      const m = photo.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+\/=]+)$/);
+      if (!m) throw new Error('Take a photo first');
+      if (photo.length > MAX_PHOTO_CHARS) throw new Error('That photo is too big');
+      const blob = Utilities.newBlob(Utilities.base64Decode(m[2]), 'image/' + m[1],
+        Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HHmm') + ' ' + kid + ' - ' + chore + '.' + (m[1] === 'jpeg' ? 'jpg' : m[1]));
+      const file = photoFolder().createFile(blob);
+      const log = checksSheet(ss);
+      const waiting = findWaiting(log, row, day);
+      const values = [new Date(), weekKey(), row, DAYS[day], chore, kid, file.getId(), 'Waiting', '', ''];
+      if (waiting) {
+        const old = String(log.getRange(waiting, CHECK_COL.photo).getValue());
+        if (old) try { DriveApp.getFileById(old).setTrashed(true); } catch (err) {}
+        log.getRange(waiting, 1, 1, values.length).setValues([values]);
+      } else {
+        log.appendRow(values);
+      }
+      return { ok: true };
+    }
+
+    case 'approveCheck':
+    case 'sendBack': {
+      const log = checksSheet(ss);
+      const r = toRow(b.check, 2, log.getLastRow());
+      const v = log.getRange(r, 1, 1, 10).getValues()[0];
+      if (v[CHECK_COL.status - 1] !== 'Waiting') throw new Error('That sign-off was already handled');
+      if (b.action === 'approveCheck') {
+        const sh = ss.getSheetByName(CHORES_TAB);
+        const row = Number(v[CHECK_COL.row - 1]), day = DAYS.indexOf(String(v[CHECK_COL.day - 1]));
+        if (String(sh.getRange(row, 1).getValue()).trim() !== String(v[CHECK_COL.chore - 1])) {
+          throw new Error('The chore list changed since this was sent. Check it off on the board instead.');
+        }
+        sh.getRange(row, choreDoneColumn(sh, day)).setValue(true);
+      }
+      log.getRange(r, CHECK_COL.status, 1, 3).setValues([[b.action === 'approveCheck' ? 'Approved' : 'Sent back', clean(b.note, 200), new Date()]]);
+      return { ok: true };
+    }
+
+    case 'getPhoto': {
+      const log = checksSheet(ss);
+      const r = toRow(b.check, 2, log.getLastRow());
+      const id = String(log.getRange(r, CHECK_COL.photo).getValue());
+      if (!id) throw new Error('No photo for that one');
+      const blob = DriveApp.getFileById(id).getBlob();
+      return { ok: true, photo: 'data:' + blob.getContentType() + ';base64,' + Utilities.base64Encode(blob.getBytes()) };
     }
 
     case 'resetWeek': {
@@ -164,6 +241,48 @@ function handle(b) {
     }
   }
   throw new Error('Unknown action');
+}
+
+function checksSheet(ss) {
+  let sh = ss.getSheetByName(CHECKS_TAB);
+  if (!sh) {
+    sh = ss.insertSheet(CHECKS_TAB);
+    sh.appendRow(['Submitted', 'Week of', 'Chores row', 'Day', 'Chore', 'Kid', 'Photo file ID', 'Status', 'Parent note', 'Reviewed']);
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function findWaiting(log, row, day) {
+  const n = log.getLastRow() - 1;
+  if (n < 1) return 0;
+  const vals = log.getRange(2, 1, n, 10).getValues();
+  const wk = weekKey();
+  for (let i = vals.length - 1; i >= 0; i--) {
+    const v = vals[i];
+    if (String(v[CHECK_COL.week - 1]) === wk && Number(v[CHECK_COL.row - 1]) === row &&
+        String(v[CHECK_COL.day - 1]) === DAYS[day] && v[CHECK_COL.status - 1] === 'Waiting') return i + 2;
+  }
+  return 0;
+}
+
+function closeWaiting(ss, row, day, status, note) {
+  const log = ss.getSheetByName(CHECKS_TAB);
+  if (!log) return;
+  const r = findWaiting(log, row, day);
+  if (r) log.getRange(r, CHECK_COL.status, 1, 3).setValues([[status, note, new Date()]]);
+}
+
+// Monday of this week as text, e.g. 2026-12-07 (the chore page works it out the same way).
+function weekKey() {
+  const now = new Date();
+  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));
+  return Utilities.formatDate(monday, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+}
+
+function photoFolder() {
+  const it = DriveApp.getFoldersByName(PHOTO_FOLDER);
+  return it.hasNext() ? it.next() : DriveApp.createFolder(PHOTO_FOLDER);
 }
 
 /** Unchecks every chore box on the Chores tab. Used by "Start a new week" and the Monday trigger. */
