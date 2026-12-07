@@ -32,7 +32,10 @@
                 <div id="kid-streak" class="text-right"></div>
             </div>
 
-            <button onclick="toggleKidCustomize()" id="kid-customize-open" class="text-sm font-bold text-slate-300 bg-slate-900/70 border border-slate-800 rounded-xl px-3 py-2">&#127912; Make it mine</button>
+            <div class="flex flex-wrap gap-2">
+                <button onclick="toggleKidCustomize()" id="kid-customize-open" class="text-sm font-bold text-slate-300 bg-slate-900/70 border border-slate-800 rounded-xl px-3 py-2">&#127912; Make it mine</button>
+                <a id="kid-chores-link" href="chores.html" class="text-sm font-bold text-emerald-300 bg-slate-900/70 border border-emerald-500/30 rounded-xl px-3 py-2">&#129529; My chores</a>
+            </div>
 
             <div id="kid-customize" class="hidden bg-slate-900/80 border border-slate-700 rounded-2xl p-4 space-y-5">
                 <div class="flex items-center justify-between">
@@ -124,6 +127,7 @@
                     <span class="text-xs font-semibold uppercase tracking-widest text-indigo-400 font-mono">Bostic Homeschool</span>
                     <a href="?kid=MaryKathryn" class="bg-violet-500/10 text-violet-300 text-[10px] font-bold px-2 py-0.5 rounded-full border border-violet-500/20 hover:bg-violet-500/20">MaryKathryn's page</a>
                     <a href="?kid=John" class="bg-teal-500/10 text-teal-300 text-[10px] font-bold px-2 py-0.5 rounded-full border border-teal-500/20 hover:bg-teal-500/20">John's page</a>
+                    <a href="chores.html" class="bg-emerald-500/10 text-emerald-300 text-[10px] font-bold px-2 py-0.5 rounded-full border border-emerald-500/20 hover:bg-emerald-500/20">Chore board</a>
                 </div>
                 <h1 class="text-xl font-bold tracking-tight text-white flex items-center gap-2">
                     Weekly Learning Dashboard
@@ -988,6 +992,7 @@
     <!-- KID PAGE LOGIC -->
     <script>
         const KID = (URL_PARAMS.get('kid') || '').trim();
+        if (KID) document.getElementById('kid-chores-link').href = 'chores.html?kid=' + encodeURIComponent(KID);
         const KID_COLORS = { violet: '#8b5cf6', teal: '#14b8a6', sky: '#0ea5e9', emerald: '#10b981', amber: '#f59e0b', orange: '#f97316', rose: '#f43f5e', fuchsia: '#d946ef' };
         const KID_AVATARS = ['🥍', '🦄', '🚀', '🦊', '🐯', '🐼', '🐸', '🐙', '🦖', '🐬', '🦁', '⚽', '🏀', '🎸', '🎨', '📚', '⭐'];
         const KID_DEFAULTS = { mary: { color: 'violet', avatar: '🥍' }, john: { color: 'teal', avatar: '🚀' } };

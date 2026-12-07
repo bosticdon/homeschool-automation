@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full bg-slate-950">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bostic Chore Board</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; }
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.5); }
+        ::-webkit-scrollbar-thumb { background: rgba(99, 102, 241, 0.3); border-radius: 4px; }
+        .chk { transition: transform .12s ease, background-color .12s ease; }
+        .chk:active { transform: scale(.94); }
+        .busy { opacity: .55; pointer-events: none; }
+    </style>
+</head>
+<body class="min-h-full text-slate-100 bg-[radial-gradient(ellipse_at_top_right,_var(--tw-gradient-stops))] from-slate-900 via-slate-950 to-black">
+
+<header class="bg-slate-900/80 backdrop-blur-md border-b border-slate-800 px-4 md:px-6 py-4 md:sticky md:top-0 z-20">
+    <div class="max-w-6xl mx-auto flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+            <div class="bg-gradient-to-tr from-emerald-600 to-teal-500 text-white w-11 h-11 rounded-xl shadow-lg shadow-emerald-500/20 flex items-center justify-center text-2xl">&#129529;</div>
+            <div>
+                <div class="text-xs font-semibold uppercase tracking-widest text-emerald-400 font-mono">Bostic Homeschool</div>
+                <h1 class="text-xl font-bold tracking-tight text-white">Chore Board</h1>
+            </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 text-sm">
+            <a id="dash-link" href="./" class="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white">&#8592; School dashboard</a>
+            <button id="parent-btn" onclick="toggleParent()" class="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white">&#128274; Parent</button>
+        </div>
+    </div>
+    <div class="max-w-6xl mx-auto mt-3 flex flex-wrap gap-2" id="kid-chips"></div>
+</header>
+
+<main class="max-w-6xl mx-auto p-4 md:p-6 space-y-6 pb-20">
+    <div id="notice" class="hidden rounded-xl border px-4 py-3 text-sm"></div>
+
+    <!-- TODAY -->
+    <section class="space-y-3">
+        <div class="flex items-end justify-between gap-3">
+            <div>
+                <h2 class="text-2xl font-extrabold text-white" id="today-title">Today</h2>
+                <p class="text-sm text-slate-400" id="today-sub"></p>
+            </div>
+            <div id="today-count" class="text-right"></div>
+        </div>
+        <div id="today" class="grid gap-3"><p class="text-slate-500">Loading chores...</p></div>
+    </section>
+
+    <!-- WEEK BOARD -->
+    <section class="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 md:p-5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-lg font-bold text-white">This week's board</h2>
+            <div class="flex items-center gap-2">
+                <span class="text-xs text-slate-400" id="week-label"></span>
+                <button id="reset-btn" onclick="resetWeek()" class="hidden text-xs font-bold px-3 py-1.5 rounded-lg bg-slate-800 text-amber-300 border border-amber-500/30 hover:bg-slate-700">Start a new week</button>
+            </div>
+        </div>
+        <div class="overflow-x-auto -mx-1">
+            <table class="min-w-full text-sm border-separate border-spacing-1" id="board"></table>
+        </div>
+        <p class="text-xs text-slate-500">Tap a box to check it off. Weekly and Saturday chores rotate on their own each week.</p>
+    </section>
+
+    <!-- TOTALS -->
+    <section class="space-y-3">
+        <h2 class="text-lg font-bold text-white">Chore totals this week</h2>
+        <div id="totals" class="grid grid-cols-2 md:grid-cols-5 gap-3"></div>
+    </section>
+
+    <!-- EXTRA JOBS -->
+    <section class="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 md:p-5 space-y-5">
+        <div class="flex flex-wrap items-end justify-between gap-2">
+            <div>
+                <h2 class="text-lg font-bold text-white">Extra jobs</h2>
+                <p class="text-sm text-slate-400" id="rewards-rule">Sign up for something extra. Approved jobs earn points.</p>
+            </div>
+        </div>
+
+        <form id="signup" onsubmit="signUp(event)" class="grid md:grid-cols-[180px_1fr_1fr_auto] gap-2 bg-slate-950/60 border border-slate-800 rounded-xl p-3">
+            <select id="su-kid" class="rounded-lg bg-slate-900 border border-slate-700 px-3 py-2 text-white"></select>
+            <input id="su-job" maxlength="120" required placeholder="What will you do? e.g. Wash the car" class="rounded-lg bg-slate-900 border border-slate-700 px-3 py-2 text-white">
+            <input id="su-notes" maxlength="200" placeholder="Notes (optional)" class="rounded-lg bg-slate-900 border border-slate-700 px-3 py-2 text-white">
+            <button class="rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-4 py-2">Sign me up</button>
+        </form>
+
+        <div id="rewards" class="grid sm:grid-cols-2 lg:grid-cols-5 gap-3"></div>
+
+        <div>
+            <div class="flex items-center justify-between mb-2">
+                <h3 class="font-bold text-slate-200">Job list</h3>
+                <label class="text-xs text-slate-400 flex items-center gap-1"><input type="checkbox" id="show-approved" onchange="renderJobs()"> Show approved</label>
+            </div>
+            <div id="jobs" class="space-y-2"></div>
+        </div>
+    </section>
+
+    <p class="text-xs text-slate-500">Everything here is saved in the family dashboard sheet (Chores and Extra Jobs tabs).
+        Put this page on your home screen: iPhone/iPad, tap Share then <i>Add to Home Screen</i>; Android or Chrome, open the &#8942; menu then <i>Add to Home screen</i>.</p>
+</main>
+
+<!-- PIN dialog -->
+<div id="pin-dlg" class="hidden fixed inset-0 z-40 bg-black/70 flex items-center justify-center p-4">
+    <form onsubmit="submitPin(event)" class="w-full max-w-xs bg-slate-900 border border-slate-700 rounded-2xl p-5 space-y-3">
+        <h3 class="text-lg font-bold text-white">Parent PIN</h3>
+        <input id="pin-input" type="password" inputmode="numeric" autocomplete="off" class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-white text-lg tracking-widest">
+        <p id="pin-msg" class="text-sm text-rose-300 hidden"></p>
+        <div class="flex justify-end gap-2">
+            <button type="button" onclick="closePin()" class="px-3 py-2 rounded-lg bg-slate-800 text-slate-300">Cancel</button>
+            <button class="px-3 py-2 rounded-lg bg-emerald-600 text-white font-bold">Unlock</button>
+        </div>
+    </form>
+</div>
+
+<script>
+    // ---------- Settings ----------
+    const SHEET_ID = "1joCg9NZiCzTPAhiIt-LXiT6UVVnTzL19788BVZ1JqA4";
+    // Web app URL of the "Chores helper" Apps Script (see apps_script/chores_api.gs). Empty = read-only.
+    const CHORES_API_URL = "";
+    const KIDS = [
+        { name: 'John', color: '#14b8a6' },
+        { name: 'MaryKathryn', color: '#8b5cf6' },
+        { name: 'Briggs', color: '#0ea5e9' },
+        { name: 'Mack', color: '#f59e0b' },
+        { name: 'LylaJane', color: '#f43f5e' },
+    ];
+    const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+    // ---------- State ----------
+    const params = new URLSearchParams(location.search);
+    let kid = matchKid(params.get('kid')) || store('chores-kid') || '';
+    let parentPin = sessionGet('chores-pin');
+    let chores = [];          // {row, name, freq, days:[{who, done}]}
+    let jobs = [];            // {row, date, kid, job, points, status, notes}
+    let rewards = [];         // {kid, points, pay, earned, given, owed, toNext}
+    let settings = { pay: '', need: '', reward: '' };
+    const todayIdx = (new Date().getDay() + 6) % 7;
+
+    function matchKid(n) { n = String(n || '').trim().toLowerCase(); const k = KIDS.find(k => k.name.toLowerCase() === n); return k ? k.name : ''; }
+    function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { return null; } }
+    function sessionGet(k) { try { return sessionStorage.getItem(k) || ''; } catch (e) { return ''; } }
+    function sessionSet(k, v) { try { v ? sessionStorage.setItem(k, v) : sessionStorage.removeItem(k); } catch (e) {} }
+    function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+    function kidColor(name) { const k = KIDS.find(k => k.name === name); return k ? k.color : '#64748b'; }
+    function kidDot(name, size = 'w-8 h-8 text-sm') {
+        return `<span class="${size} shrink-0 rounded-full inline-flex items-center justify-center font-extrabold text-white" style="background:${kidColor(name)}">${esc((name || '?')[0])}</span>`;
+    }
+
+    // ---------- Reading the sheet (link-viewable, same as the Missing panel on the dashboard) ----------
+    async function gviz(sheet, range) {
+        const url = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:json&headers=0&sheet=${encodeURIComponent(sheet)}${range ? '&range=' + range : ''}&t=${Date.now()}`;
+        const text = await (await fetch(url)).text();
+        const json = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
+        if (json.status === 'error') throw new Error((json.errors || [])[0]?.detailed_message || 'Sheet read failed');
+        return (json.table.rows || []).map(r => (r.c || []).map(c => c ? { v: c.v, f: c.f } : { v: null, f: null }));
+    }
+    const val = c => (c && c.v !== null && c.v !== undefined) ? c.v : '';
+    const txt = c => { const x = c ? (c.f ?? c.v) : null; return x === null || x === undefined ? '' : String(x).trim(); };
+
+    async function loadChores() {
+        // Whole tab, so added columns or rows don't break it. Row i of the result is sheet row i + 1.
+        const rows = await gviz('Chores');
+        const dayRowIdx = rows.slice(0, 10).findIndex(r => DAYS.every(d => r.some(c => txt(c) === d)));
+        if (dayRowIdx === -1) throw new Error('Could not find Mon to Sun on the Chores tab');
+        const dayRow = rows[dayRowIdx], head = rows[dayRowIdx + 1] || [];
+        const dayCols = [];
+        dayRow.forEach((c, i) => { const d = DAYS.indexOf(txt(c)); if (d !== -1 && dayCols[d] === undefined) dayCols[d] = i; });
+        const col = name => head.findIndex(c => txt(c).toLowerCase() === name);
+        const cName = Math.max(0, col('chore')), cFreq = col('how often');
+        const first = dayRowIdx + 2;
+        chores = [];
+        rows.slice(first).forEach((r, i) => {
+            const name = txt(r[cName]);
+            if (!name) return;
+            chores.push({
+                row: first + i + 1,
+                name,
+                freq: cFreq >= 0 ? txt(r[cFreq]) : '',
+                days: dayCols.map(ci => ({ who: txt(r[ci]), done: val(r[ci + 1]) === true })),
+            });
+        });
+    }
+
+    async function loadJobs() {
+        const [list, table, nums, reward] = await Promise.all([
+            gviz('Extra Jobs', 'A5:F300'), gviz('Extra Jobs', 'H9:N13'), gviz('Extra Jobs', 'I4:I5'), gviz('Extra Jobs', 'I6:I6')]);
+        jobs = [];
+        list.forEach((r, i) => {
+            const job = txt(r[2]);
+            if (!job) return;
+            const p = val(r[3]);
+            jobs.push({ row: 5 + i, date: txt(r[0]), kid: txt(r[1]), job, points: p === '' ? null : Number(p), status: txt(r[4]) || 'Signed up', notes: txt(r[5]) });
+        });
+        rewards = table.filter(r => txt(r[0])).map(r => ({
+            kid: txt(r[0]), points: Number(val(r[1])) || 0, pay: txt(r[2]), earned: Number(val(r[3])) || 0,
+            given: Number(val(r[4])) || 0, owed: Number(val(r[5])) || 0, toNext: val(r[6]) === '' ? null : Number(val(r[6])),
+        }));
+        settings = { pay: txt((nums[0] || [])[0]), need: Number(val((nums[1] || [])[0])) || 0, reward: txt((reward[0] || [])[0]) };
+    }
+
+    async function loadAll(quiet) {
+        try {
+            await Promise.all([loadChores(), loadJobs()]);
+            if (!quiet) hideNotice();
+        } catch (e) {
+            console.error(e);
+            notice(`Couldn't load the chore sheet (${esc(e.message)}). Check your internet connection and reload.`, 'error');
+        }
+        render();
+    }
+
+    // ---------- Saving (through the Chores helper Apps Script) ----------
+    async function api(action, data = {}) {
+        if (!CHORES_API_URL) throw new Error('Saving is not connected yet. A parent needs to finish the Chores helper setup.');
+        const res = await fetch(CHORES_API_URL, { method: 'POST', body: JSON.stringify(Object.assign({ action }, data)) });
+        const out = await res.json();
+        if (!out.ok) throw new Error(out.error || 'Save failed');
+        return out;
+    }
+    async function save(action, data, el) {
+        if (el) el.classList.add('busy');
+        try {
+            await api(action, data);
+            setTimeout(() => loadAll(true), 1500);
+            return true;
+        } catch (e) {
+            notice(esc(e.message), 'error');
+            if (/wrong pin/i.test(e.message)) { parentPin = ''; sessionSet('chores-pin', ''); render(); }
+            loadAll(true);
+            return false;
+        } finally { if (el) el.classList.remove('busy'); }
+    }
+
+    // ---------- Actions ----------
+    function pickKid(name) {
+        kid = kid === name ? '' : name;
+        store('chores-kid', kid || null);
+        const u = new URL(location.href);
+        kid ? u.searchParams.set('kid', kid) : u.searchParams.delete('kid');
+        history.replaceState(null, '', u);
+        render();
+    }
+
+    function toggleChore(row, day, el) {
+        const c = chores.find(c => c.row === row);
+        if (!c) return;
+        const cell = c.days[day];
+        cell.done = !cell.done;
+        render();
+        if (cell.done) cheer();
+        save('setChore', { row, day, done: cell.done });
+    }
+
+    function resetWeek() {
+        if (!isParent()) return;
+        if (!confirmInline('reset-btn', 'Tap again to uncheck every box')) return;
+        chores.forEach(c => c.days.forEach(d => d.done = false));
+        render();
+        save('resetWeek', { pin: parentPin });
+    }
+
+    async function signUp(e) {
+        e.preventDefault();
+        const k = document.getElementById('su-kid').value, job = document.getElementById('su-job').value.trim();
+        if (!k) return notice('Pick your name first.', 'error');
+        if (!job) return;
+        const ok = await save('signUp', { kid: k, job, notes: document.getElementById('su-notes').value.trim() }, document.getElementById('signup'));
+        if (ok) {
+            document.getElementById('su-job').value = ''; document.getElementById('su-notes').value = '';
+            jobs.unshift({ row: -1, date: 'today', kid: k, job, points: null, status: 'Signed up', notes: '' });
+            notice(`${esc(k)}, you're signed up for "${esc(job)}".`, 'ok');
+            renderJobs();
+        }
+    }
+
+    function jobAction(row, action, el) {
+        const j = jobs.find(j => j.row === row);
+        if (!j) return;
+        if (action === 'approve') {
+            const pts = document.getElementById('pts-' + row).value;
+            if (pts === '') return notice('Type the points for this job first.', 'error');
+            j.points = Number(pts); j.status = 'Approved'; renderJobs();
+            return save('approve', { row, points: pts, pin: parentPin }, el);
+        }
+        if (action === 'reopen') { j.status = 'Signed up'; renderJobs(); return save('setStatus', { row, status: 'Signed up', pin: parentPin }, el); }
+        if (action === 'delete') {
+            if (!confirmInline(el.id, 'Tap again to delete')) return;
+            jobs = jobs.filter(x => x !== j); renderJobs();
+            return save('deleteJob', { row, pin: parentPin });
+        }
+        if (action === 'done') { j.status = 'Done'; renderJobs(); return save('markDone', { row, kid: j.kid }, el); }
+        if (action === 'withdraw') {
+            if (!confirmInline(el.id, 'Tap again to remove')) return;
+            jobs = jobs.filter(x => x !== j); renderJobs();
+            return save('withdraw', { row, kid: j.kid });
+        }
+    }
+
+    function giveBonus(name, el) {
+        const r = rewards.find(r => r.kid === name);
+        if (r) { r.given++; r.owed--; renderRewards(); }
+        save('giveBonus', { kid: name, pin: parentPin }, el);
+    }
+
+    // Two-tap confirm without browser pop-ups.
+    const armed = {};
+    function confirmInline(id, label) {
+        const el = document.getElementById(id);
+        if (armed[id]) { delete armed[id]; return true; }
+        armed[id] = el ? el.innerHTML : true;
+        if (el) el.innerHTML = label;
+        setTimeout(() => { if (armed[id] !== undefined) { if (el) el.innerHTML = armed[id]; delete armed[id]; } }, 3000);
+        return false;
+    }
+
+    // ---------- Parent PIN gate (checked by the Apps Script, not here) ----------
+    function isParent() { return !!parentPin; }
+    function toggleParent() {
+        if (isParent()) { parentPin = ''; sessionSet('chores-pin', ''); render(); return; }
+        if (!CHORES_API_URL) return notice('Parent mode needs the Chores helper to be connected first.', 'error');
+        document.getElementById('pin-msg').classList.add('hidden');
+        document.getElementById('pin-dlg').classList.remove('hidden');
+        const input = document.getElementById('pin-input'); input.value = ''; input.focus();
+    }
+    function closePin() { document.getElementById('pin-dlg').classList.add('hidden'); }
+    async function submitPin(e) {
+        e.preventDefault();
+        const pin = document.getElementById('pin-input').value.trim();
+        const msg = document.getElementById('pin-msg');
+        try {
+            await api('checkPin', { pin });
+            parentPin = pin; sessionSet('chores-pin', pin); closePin(); render();
+        } catch (err) { msg.textContent = err.message; msg.classList.remove('hidden'); }
+    }
+
+    // ---------- Drawing ----------
+    function notice(html, kind) {
+        const n = document.getElementById('notice');
+        n.className = 'rounded-xl border px-4 py-3 text-sm ' + (kind === 'ok' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+            : kind === 'info' ? 'bg-sky-500/10 border-sky-500/30 text-sky-200' : 'bg-rose-500/10 border-rose-500/30 text-rose-200');
+        n.innerHTML = html;
+        clearTimeout(notice.t);
+        if (kind === 'ok') notice.t = setTimeout(hideNotice, 4000);
+    }
+    function hideNotice() { if (!CHORES_API_URL) return readOnlyNotice(); document.getElementById('notice').className = 'hidden'; }
+    function readOnlyNotice() { notice('Read-only for now: check-offs and sign-ups will save once the Chores helper is connected.', 'info'); }
+
+    function render() {
+        renderChips();
+        renderToday();
+        renderBoard();
+        renderTotals();
+        renderRewards();
+        renderJobs();
+        const pb = document.getElementById('parent-btn');
+        pb.innerHTML = isParent() ? '&#128275; Parent mode (tap to lock)' : '&#128274; Parent';
+        pb.className = 'px-3 py-1.5 rounded-lg ' + (isParent() ? 'bg-emerald-600 text-white font-bold' : 'bg-slate-800 text-slate-300 hover:text-white');
+        document.getElementById('reset-btn').classList.toggle('hidden', !isParent());
+        document.getElementById('dash-link').href = kid && /^(john|marykathryn)$/i.test(kid) ? './?kid=' + encodeURIComponent(kid) : './';
+        const sel = document.getElementById('su-kid');
+        sel.innerHTML = '<option value="">Who are you?</option>' + KIDS.map(k => `<option ${k.name === kid ? 'selected' : ''}>${k.name}</option>`).join('');
+        const m = new Date(); m.setDate(m.getDate() - todayIdx);
+        document.getElementById('week-label').textContent = 'Week of ' + m.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    }
+
+    function renderChips() {
+        document.getElementById('kid-chips').innerHTML =
+            `<button onclick="pickKid('')" class="px-3 py-1.5 rounded-full text-sm font-bold border ${!kid ? 'bg-white text-slate-900 border-white' : 'border-slate-700 text-slate-300 hover:bg-slate-800'}">Everyone</button>` +
+            KIDS.map(k => `<button onclick="pickKid('${k.name}')" class="pl-1 pr-3 py-1 rounded-full text-sm font-bold border flex items-center gap-2 ${kid === k.name ? 'text-white' : 'border-slate-700 text-slate-300 hover:bg-slate-800'}"
+                style="${kid === k.name ? `background:${k.color};border-color:${k.color}` : ''}">${kidDot(k.name, 'w-6 h-6 text-xs')}${k.name}</button>`).join('');
+    }
+
+    function choresFor(name, day) {
+        return chores.map(c => ({ c, cell: c.days[day] })).filter(x => x.cell.who === name);
+    }
+
+    function choreButton(c, day, cell, big) {
+        const done = cell.done;
+        return `<button onclick="toggleChore(${c.row}, ${day}, this)" class="chk w-full flex items-center gap-3 text-left rounded-xl border ${big ? 'p-4' : 'p-3'} ${done ? 'bg-emerald-500/15 border-emerald-500/40' : 'bg-slate-900/70 border-slate-700 hover:border-slate-500'}">
+            <span class="${big ? 'w-9 h-9 text-xl' : 'w-7 h-7 text-base'} shrink-0 rounded-lg border-2 flex items-center justify-center ${done ? 'bg-emerald-500 border-emerald-500 text-white' : 'border-slate-500'}">${done ? '&#10003;' : ''}</span>
+            <span class="flex-1 min-w-0">
+                <span class="block font-bold ${big ? 'text-lg' : ''} ${done ? 'text-emerald-200 line-through decoration-2' : 'text-white'}">${esc(c.name)}</span>
+                ${c.freq && c.freq !== 'Daily' ? `<span class="text-xs text-slate-400">${esc(c.freq)} chore</span>` : ''}
+            </span></button>`;
+    }
+
+    function renderToday() {
+        const title = document.getElementById('today-title'), sub = document.getElementById('today-sub'), box = document.getElementById('today'), count = document.getElementById('today-count');
+        sub.textContent = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+        if (!chores.length) { box.innerHTML = '<p class="text-slate-500">No chores found yet.</p>'; count.innerHTML = ''; return; }
+        if (kid) {
+            const list = choresFor(kid, todayIdx);
+            const done = list.filter(x => x.cell.done).length;
+            title.innerHTML = `${esc(kid)}'s chores today`;
+            count.innerHTML = list.length ? `<div class="text-3xl font-extrabold" style="color:${kidColor(kid)}">${done}/${list.length}</div><div class="text-xs text-slate-400">${done === list.length ? 'All done! &#127881;' : 'done'}</div>` : '';
+            box.className = 'grid gap-3';
+            box.innerHTML = list.length ? list.map(x => choreButton(x.c, todayIdx, x.cell, true)).join('')
+                : `<div class="rounded-xl border border-slate-800 bg-slate-900/60 p-5 text-slate-300">No chores for you today. Want to earn something? Sign up for an extra job below.</div>`;
+            return;
+        }
+        title.textContent = 'Today for everyone';
+        count.innerHTML = '';
+        box.className = 'grid gap-3 sm:grid-cols-2 lg:grid-cols-5';
+        box.innerHTML = KIDS.map(k => {
+            const list = choresFor(k.name, todayIdx);
+            const done = list.filter(x => x.cell.done).length;
+            return `<div class="rounded-2xl border border-slate-800 bg-slate-900/60 p-3 space-y-2">
+                <button onclick="pickKid('${k.name}')" class="w-full flex items-center gap-2 text-left">${kidDot(k.name)}
+                    <span class="flex-1 font-bold text-white">${k.name}</span><span class="text-sm font-mono ${done === list.length && list.length ? 'text-emerald-300' : 'text-slate-400'}">${done}/${list.length}</span></button>
+                ${list.length ? list.map(x => choreButton(x.c, todayIdx, x.cell, false)).join('') : '<p class="text-xs text-slate-500">Nothing today</p>'}
+            </div>`;
+        }).join('');
+    }
+
+    function renderBoard() {
+        const t = document.getElementById('board');
+        if (!chores.length) { t.innerHTML = ''; return; }
+        const head = `<thead><tr><th class="text-left text-slate-400 font-semibold px-2 py-1 sticky left-0 bg-slate-900">Chore</th>${DAYS.map((d, i) =>
+            `<th class="px-1 py-1 font-semibold ${i === todayIdx ? 'text-emerald-300' : 'text-slate-400'}">${d}</th>`).join('')}</tr></thead>`;
+        const body = chores.map(c => {
+            const mine = !kid || c.days.some(d => d.who === kid);
+            if (!mine) return '';
+            return `<tr><td class="px-2 py-1 font-semibold text-slate-200 whitespace-nowrap sticky left-0 bg-slate-900">${esc(c.name)}${c.freq && c.freq !== 'Daily' ? `<span class="ml-1 text-[10px] text-slate-500">${esc(c.freq)}</span>` : ''}</td>${c.days.map((d, i) => {
+                if (!d.who) return `<td class="px-1"><div class="h-9 rounded-lg bg-slate-950/40"></div></td>`;
+                const dim = kid && d.who !== kid;
+                return `<td class="px-1"><button onclick="toggleChore(${c.row}, ${i}, this)" title="${esc(d.who)}"
+                    class="chk w-full min-w-[64px] h-9 rounded-lg flex items-center justify-center gap-1 text-xs font-bold border ${dim ? 'opacity-40' : ''} ${i === todayIdx ? 'ring-1 ring-emerald-400/50' : ''}"
+                    style="${d.done ? `background:${kidColor(d.who)};border-color:${kidColor(d.who)};color:white` : `border-color:${kidColor(d.who)}66;color:${kidColor(d.who)}`}">
+                    ${d.done ? '&#10003;' : ''} ${esc(shortName(d.who))}</button></td>`;
+            }).join('')}</tr>`;
+        }).join('');
+        t.innerHTML = head + '<tbody>' + body + '</tbody>';
+    }
+    function shortName(n) { return n === 'MaryKathryn' ? 'MK' : n === 'LylaJane' ? 'Lyla' : n; }
+
+    function renderTotals() {
+        document.getElementById('totals').innerHTML = KIDS.map(k => {
+            let assigned = 0, done = 0;
+            chores.forEach(c => c.days.forEach(d => { if (d.who === k.name) { assigned++; if (d.done) done++; } }));
+            const pct = assigned ? Math.round(done / assigned * 100) : 0;
+            return `<button onclick="pickKid('${k.name}')" class="text-left rounded-2xl border border-slate-800 bg-slate-900/60 p-3 space-y-2 ${kid === k.name ? 'ring-2' : ''}" style="${kid === k.name ? `--tw-ring-color:${k.color}` : ''}">
+                <div class="flex items-center gap-2">${kidDot(k.name)}<span class="font-bold text-white truncate">${k.name}</span></div>
+                <div class="text-2xl font-extrabold text-white">${done}<span class="text-sm text-slate-400 font-semibold"> / ${assigned}</span></div>
+                <div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full rounded-full" style="width:${pct}%;background:${k.color}"></div></div>
+            </button>`;
+        }).join('');
+    }
+
+    function renderRewards() {
+        const rule = document.getElementById('rewards-rule');
+        const parts = [];
+        if (settings.pay) parts.push(`${esc(settings.pay)} per point`);
+        if (settings.need) parts.push(`a bonus every ${settings.need} points${settings.reward ? ` (${esc(settings.reward)})` : ''}`);
+        rule.innerHTML = 'Sign up for something extra. When a parent approves it, you earn points' + (parts.length ? ': ' + parts.join(' and ') + '.' : '.');
+        const list = kid ? rewards.filter(r => r.kid === kid) : rewards;
+        document.getElementById('rewards').className = kid ? 'grid gap-3' : 'grid sm:grid-cols-2 lg:grid-cols-5 gap-3';
+        document.getElementById('rewards').innerHTML = list.map(r => {
+            const need = settings.need || 0;
+            const into = need ? need - (r.toNext ?? need) : 0;
+            const pct = need ? Math.round(into / need * 100) : 0;
+            return `<div class="rounded-2xl border border-slate-800 bg-slate-950/50 p-3 space-y-2">
+                <div class="flex items-center gap-2">${kidDot(r.kid)}<span class="font-bold text-white flex-1 truncate">${esc(r.kid)}</span><span class="text-emerald-300 font-bold">${esc(r.pay)}</span></div>
+                <div class="text-sm text-slate-300"><b class="text-white text-lg">${r.points}</b> points</div>
+                ${need ? `<div><div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full rounded-full bg-amber-400" style="width:${pct}%"></div></div>
+                    <div class="text-xs text-slate-400 mt-1">${r.toNext ?? need} more point${(r.toNext ?? need) === 1 ? '' : 's'} to the next bonus</div></div>` : ''}
+                ${r.owed > 0 ? `<div class="flex items-center justify-between gap-2 rounded-lg bg-amber-500/10 border border-amber-500/30 px-2 py-1.5">
+                    <span class="text-sm font-bold text-amber-200">&#127873; ${r.owed} bonus${r.owed > 1 ? 'es' : ''} earned</span>
+                    ${isParent() ? `<button onclick="giveBonus('${esc(r.kid)}', this)" class="text-xs font-bold px-2 py-1 rounded bg-amber-500 text-slate-950">Mark given</button>` : ''}</div>` : ''}
+            </div>`;
+        }).join('');
+    }
+
+    function renderJobs() {
+        const showApproved = document.getElementById('show-approved').checked;
+        const order = { 'Done': 0, 'Signed up': 1, 'Approved': 2 };
+        const list = jobs.filter(j => (!kid || j.kid === kid) && (showApproved || j.status !== 'Approved'))
+            .sort((a, b) => (order[a.status] ?? 3) - (order[b.status] ?? 3) || b.row - a.row);
+        const box = document.getElementById('jobs');
+        if (!list.length) { box.innerHTML = `<p class="text-sm text-slate-500">${kid ? 'No open jobs for ' + esc(kid) + '.' : 'No open extra jobs.'} ${showApproved ? '' : 'Tick "Show approved" to see finished ones.'}</p>`; return; }
+        const pill = s => s === 'Approved' ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+            : s === 'Done' ? 'bg-amber-500/15 text-amber-300 border-amber-500/30' : 'bg-sky-500/15 text-sky-300 border-sky-500/30';
+        box.innerHTML = list.map(j => {
+            let actions = '';
+            if (j.row > 0) {
+                if (isParent()) {
+                    if (j.status !== 'Approved') actions += `<input id="pts-${j.row}" type="number" min="0" step="1" value="${j.points ?? ''}" placeholder="pts" class="w-16 rounded-lg bg-slate-950 border border-slate-700 px-2 py-1 text-white text-sm">
+                        <button onclick="jobAction(${j.row}, 'approve', this)" class="text-xs font-bold px-3 py-1.5 rounded-lg bg-emerald-600 text-white">Approve</button>`;
+                    else actions += `<button onclick="jobAction(${j.row}, 'reopen', this)" class="text-xs font-bold px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300">Undo approval</button>`;
+                    actions += `<button id="del-${j.row}" onclick="jobAction(${j.row}, 'delete', this)" class="text-xs font-bold px-3 py-1.5 rounded-lg bg-slate-800 text-rose-300">Delete</button>`;
+                } else if (j.status === 'Signed up') {
+                    actions += `<button onclick="jobAction(${j.row}, 'done', this)" class="text-xs font-bold px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950">I finished it</button>
+                        <button id="wd-${j.row}" onclick="jobAction(${j.row}, 'withdraw', this)" class="text-xs font-bold px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300">Remove</button>`;
+                } else if (j.status === 'Done') {
+                    actions += `<span class="text-xs text-slate-400">Waiting for a parent to approve</span>`;
+                }
+            }
+            return `<div class="flex flex-wrap items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/50 p-3">
+                ${kidDot(j.kid)}
+                <div class="flex-1 min-w-[160px]">
+                    <div class="font-bold text-white">${esc(j.job)}</div>
+                    <div class="text-xs text-slate-400">${esc(j.kid)}${j.date ? ' &middot; ' + esc(j.date) : ''}${j.notes ? ' &middot; ' + esc(j.notes) : ''}</div>
+                </div>
+                ${j.points !== null && j.status === 'Approved' ? `<span class="text-sm font-bold text-emerald-300">+${j.points} pts</span>` : ''}
+                <span class="text-xs font-bold px-2 py-1 rounded-full border ${pill(j.status)}">${esc(j.status)}</span>
+                <div class="flex items-center gap-2">${actions}</div>
+            </div>`;
+        }).join('');
+    }
+
+    // Small celebration when a box gets checked.
+    function cheer() {
+        const s = document.createElement('div');
+        s.textContent = ['🎉', '⭐', '👏', '💪', '✨'][Math.floor(Math.random() * 5)];
+        s.style.cssText = 'position:fixed;left:50%;top:40%;font-size:64px;transform:translate(-50%,-50%);transition:all .8s ease;z-index:50;pointer-events:none';
+        document.body.appendChild(s);
+        requestAnimationFrame(() => { s.style.top = '25%'; s.style.opacity = '0'; });
+        setTimeout(() => s.remove(), 900);
+    }
+
+    if (!CHORES_API_URL) readOnlyNotice();
+    render();
+    loadAll(true);
+    setInterval(() => { if (!document.hidden) loadAll(true); }, 60000);
+</script>
+</body>
+</html>
