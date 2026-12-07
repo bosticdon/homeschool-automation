@@ -363,7 +363,8 @@ function closeWeek() {
   const chores = ss.getSheetByName(CHORES_TAB), st = ss.getSheetByName(SCREEN_TAB);
   if (!st) return;
   const set = st.getRange(1, 2, 8, 1).getValues().map(r => r[0]);
-  const perPoint = Number(set[SCREEN_SET.perPoint - 1]) || 5, maxWeek = Number(set[SCREEN_SET.maxWeek - 1]) || 60;
+  // Blank minutes-per-point: TV minutes are the share of the week's points done (rounded down to 5).
+  const perPoint = Number(set[SCREEN_SET.perPoint - 1]) || 0, maxWeek = Number(set[SCREEN_SET.maxWeek - 1]) || 60;
   const carryMax = Number(set[SCREEN_SET.carryMax - 1]) || 0, dayBonus = Number(set[SCREEN_SET.dayBonus - 1]) || 0;
   const goal = Number(set[SCREEN_SET.goal - 1]) || 0.9;
 
@@ -410,7 +411,8 @@ function closeWeek() {
   const met = KIDS.every(k => !tally[k].possible || share(k) >= goal) ? 'Yes' : 'No';
   const rows = KIDS.map(k => {
     const t = tally[k], cin = carryIn[k] ? carryIn[k].mins : 0, u = used[k] || 0;
-    const earnedMin = Math.min(maxWeek, t.earned * perPoint);
+    const earnedMin = perPoint ? Math.min(maxWeek, t.earned * perPoint)
+      : t.possible ? Math.floor(maxWeek * t.earned / t.possible / 5) * 5 : 0;
     return [key, k, t.earned, t.possible, share(k), earnedMin, cin, u, Math.min(carryMax, Math.max(0, earnedMin + cin - u)), met];
   });
 
